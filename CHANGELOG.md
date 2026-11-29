@@ -2,6 +2,12 @@
 
 All notable changes to Gullfire are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Gullfire uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `PRIVACY.md` brought up to date for 1.4.0. It now lists the name files the app can write into a map's folder (`map.bin` and `labels.json`), the memory and free-disk check in Settings ▸ Maps, and `Tools/build_city.sh` with its `--labels` download. Nothing the app does changed; the policy should have said this when 1.3.0 and 1.4.0 shipped.
+
 ## [1.4.0] - 2026-11-29
 
 ### Added
