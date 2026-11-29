@@ -19,7 +19,7 @@ public enum KeyLegend {
     public static let heldKeys: Set<String> = ["w", "a", "s", "d", "q", "e"]
 
     /// Keys that act once on a press. Space is spelled "space".
-    public static let actionKeys: Set<String> = ["b", "p", "h", "k", "g", "f", "r", "c", "t", "v", "j", "u", "i", "space", "n", "m", ","]
+    public static let actionKeys: Set<String> = ["b", "p", "h", "k", "g", "f", "r", "c", "t", "v", "j", "u", "i", "space", "n", "m", ",", "tab", "l"]
 
     /// Flight ▸ Choose Map…: a menu shortcut, not a flight key, so it is not in `actionKeys`. Command-O, written as the menu shows it.
     public static let chooseMapKey = "⌘" + ChooseMap.shortcutKey.uppercased()
@@ -46,6 +46,8 @@ public enum KeyLegend {
             Entry(key: "P", label: "PERFORMANCE", manualOnly: false),
             Entry(key: "H", label: "HUD", manualOnly: false),
             Entry(key: "F", label: "FULL SCREEN", manualOnly: false),
+            Entry(key: "TAB", label: "MAP", manualOnly: false),
+            Entry(key: "L", label: "LABELS", manualOnly: false),
             Entry(key: "K", label: "KEYS", manualOnly: false),
             Entry(key: "G", label: "GLIDER", manualOnly: false),
         ]),
@@ -69,7 +71,7 @@ public enum KeyLegend {
         var keys = Set<String>()
         for entry in groups.flatMap(\.entries) where entry.key != chooseMapKey {
             for part in entry.key.split(separator: " ") {
-                keys.insert(part == "SPACE" ? "space" : part.lowercased())
+                keys.insert(part == "SPACE" ? "space" : part == "TAB" ? "tab" : part.lowercased())
             }
         }
         return keys

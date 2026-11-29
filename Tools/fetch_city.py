@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Prepare a city package's raw inputs.
 
-Usage:  uv run --with overturemaps --with numpy --with shapely Tools/fetch_city.py chicago [--out DIR] [--overture-release latest|ID]
+Usage:  uv run --with overturemaps --with numpy --with shapely Tools/fetch_city.py chicago [--out DIR] [--overture-release latest|ID] [--division-only]
 
 The data comes from one Overture release, named once in Resources/Recipes/recipes.json (the release
 the maps were tested on). --overture-release ID uses another; "latest" uses the newest, which has not
 been tested with Gullfire. If the release is no longer published, it stops before downloading anything.
 
-Downloads four Overture Maps layers for the city's bounding box (skipped when
-already present), clips water to the box, derives the river centreline chains
-and writes raw/source.json. The app never runs this; it is a preparation step.
+Downloads four Overture Maps layers and the division_area and division layers (neighbourhood and place
+names, and the place points that say which are suburbs) for the city's bounding box (each skipped when already present), clips water to the box, derives the river centreline
+chains and writes raw/source.json. The app never runs this; it is a preparation step.
 Output lives in Cities/<city>/ which is git-ignored.
+
+--division-only downloads just raw/division_area.geojsonl and raw/division.geojsonl into a map's existing raw/ (for
+Tools/build_city.sh <id> --labels). It clips nothing and rewrites nothing else.
 """
 import collections
 import datetime
@@ -62,6 +65,9 @@ CITIES = {
 }
 
 LAYERS = ["building", "building_part", "water", "segment"]
+DIVISION = "division_area"  # neighbourhood and area names; raw/division_area.geojsonl, same release and box as LAYERS
+DIVISION_POINTS = "division"  # place points (city, town, village); raw/division.geojsonl, the suburb names (1.4)
+DIVISION_LAYERS = [DIVISION, DIVISION_POINTS]
 WATER_POLY = ("lake", "river", "water", "canal")
 RIVER_LINE = ("river", "canal")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -126,16 +132,30 @@ def download(city, layer, raw_dir, release):
     if os.path.exists(out):
         return out
     minx, miny, maxx, maxy = city["bbox"]
+    # Written under a .partial name and renamed only when the download succeeds, so an interrupted download never
+    # looks present (the existence checks above would otherwise skip it next time).
+    partial = out + ".partial"
     cmd = [
         "overturemaps", "download",
         f"--bbox={minx},{miny},{maxx},{maxy}",
         "-f", "geojsonseq",
         f"--type={layer}",
-        "-o", out,
+        "-o", partial,
         "-r", release,
     ]
     print("downloading", layer, flush=True)
-    subprocess.run(cmd, check=True)
+    try:
+        subprocess.run(cmd, check=True)
+        os.replace(partial, out)
+        # overturemaps names its state file after the -o path (seen: "State saved to division.geojsonl.state"), and
+        # release_from_state reads <layer>.geojsonl.state, so the state file follows the rename.
+        if os.path.exists(partial + ".state"):
+            os.replace(partial + ".state", out + ".state")
+    except BaseException:
+        for leftover in (partial, partial + ".state"):
+            if os.path.exists(leftover):
+                os.remove(leftover)
+        raise
     return out
 
 
@@ -144,6 +164,35 @@ def release_from_state(raw_dir):
     state = os.path.join(raw_dir, "building.geojsonl.state")
     with open(state) as fh:
         return json.load(fh)["last_release"]
+
+
+def release_mismatch(raw_dir, release, wanted):
+    print(f"{raw_dir} holds Overture release {release}, not {wanted}. Delete that folder to fetch {wanted}, "
+          f"or pass --overture-release {release}.", file=sys.stderr)
+    return 1
+
+
+def fetch_division_only(city, raw_dir, requested):
+    """--division-only: download division_area and division into a map's kept raw/, with no clipping and no source.json."""
+    if not (os.path.exists(os.path.join(raw_dir, "building.geojsonl"))
+            and os.path.exists(os.path.join(raw_dir, "building.geojsonl.state"))):
+        print(f"{raw_dir} has no kept raw data, so there is nothing to add the division layer to.\n"
+              "Nothing was downloaded. Build the map first: Tools/build_city.sh " + city["name"].lower(), file=sys.stderr)
+        return 1
+    missing = [l for l in DIVISION_LAYERS if not os.path.exists(os.path.join(raw_dir, f"{l}.geojsonl"))]
+    if not missing:
+        print(f"{' and '.join(l + '.geojsonl' for l in DIVISION_LAYERS)} are already in {raw_dir}. Nothing was downloaded.")
+        return 0
+    wanted = resolve_release(requested)
+    if wanted is None:
+        return 1
+    release = release_from_state(raw_dir)
+    if release != wanted:
+        return release_mismatch(raw_dir, release, wanted)
+    for layer in missing:
+        download(city, layer, raw_dir, wanted)
+        print("wrote", os.path.join(raw_dir, f"{layer}.geojsonl"), flush=True)
+    return 0
 
 
 def clip_water(city, raw_dir, to_local):
@@ -316,7 +365,8 @@ def scan_licences(raw_dir):
     from the credits.
     """
     found = collections.Counter()
-    for layer in ("building.geojsonl", "building_part.geojsonl", "segment.geojsonl", "water.geojsonl"):
+    for layer in ("building.geojsonl", "building_part.geojsonl", "segment.geojsonl", "water.geojsonl", "division_area.geojsonl",
+                  "division.geojsonl"):
         path = os.path.join(raw_dir, layer)
         if not os.path.exists(path):
             continue
@@ -357,9 +407,12 @@ def main(argv):
     requested = pinned_release()
     args = list(argv[1:])
     rest = []
+    division_only = False
     while args:
         a = args.pop(0)
-        if a in ("--out", "--overture-release") and args:
+        if a == "--division-only":
+            division_only = True
+        elif a in ("--out", "--overture-release") and args:
             v = args.pop(0)
             if a == "--out":
                 out_root = os.path.abspath(v)
@@ -368,20 +421,27 @@ def main(argv):
         else:
             rest.append(a)
     if len(rest) != 1 or rest[0] not in CITIES:
-        print("usage: fetch_city.py <" + "|".join(CITIES) + "> [--out DIR] [--overture-release latest|ID]", file=sys.stderr)
+        print("usage: fetch_city.py <" + "|".join(CITIES) + "> [--out DIR] [--overture-release latest|ID] [--division-only]", file=sys.stderr)
         return 2
     argv = [argv[0], rest[0]]
     city = CITIES[argv[1]]
     city_dir = os.path.join(out_root, city["name"])
     raw_dir = os.path.join(city_dir, "raw")
+    if division_only:
+        return fetch_division_only(city, raw_dir, requested)
     os.makedirs(raw_dir, exist_ok=True)
     to_local = local_frame(city["origin"])
 
-    missing = [l for l in LAYERS if not os.path.exists(os.path.join(raw_dir, f"{l}.geojsonl"))]
+    missing = [l for l in LAYERS + DIVISION_LAYERS if not os.path.exists(os.path.join(raw_dir, f"{l}.geojsonl"))]
     if missing:
         wanted = resolve_release(requested)
         if wanted is None:
             return 1
+        # Check the kept release before any download, so a division file is never fetched at a release the rest of raw/ does not match.
+        if os.path.exists(os.path.join(raw_dir, "building.geojsonl.state")):
+            kept = release_from_state(raw_dir)
+            if kept != wanted:
+                return release_mismatch(raw_dir, kept, wanted)
         for layer in missing:
             download(city, layer, raw_dir, wanted)
     else:
@@ -390,9 +450,7 @@ def main(argv):
     if wanted is None:
         wanted = release if requested == "latest" else requested
     if release != wanted:
-        print(f"{raw_dir} holds Overture release {release}, not {wanted}. Delete that folder to fetch {wanted}, "
-              f"or pass --overture-release {release}.", file=sys.stderr)
-        return 1
+        return release_mismatch(raw_dir, release, wanted)
     clip_water(city, raw_dir, to_local)
     chains = derive_river(city, raw_dir, to_local, city_dir)
 

@@ -201,7 +201,25 @@ final class FlightMTKView: MTKView {
         }
         guard !event.isARepeat else { return }   // key repeat is ignored; held keys come from key-down/up
         if event.keyCode == 49 { onAction?("space"); return }
+        // Tab steps the corner map. It is consumed here, so the window's key-view loop never sees it.
+        if event.keyCode == CornerMapKey.tabKeyCode {
+            let flags = event.modifierFlags
+            if CornerMapKey.stepsMap(keyCode: event.keyCode, command: flags.contains(.command),
+                                     control: flags.contains(.control), option: flags.contains(.option)) {
+                onAction?("tab")
+            }
+            return
+        }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        // L steps the labels; with ⌘, ⌃ or ⌥ it does nothing (the key is consumed, so no menu or action sees it as L).
+        if LabelKey.isLabelKey(key) {
+            let flags = event.modifierFlags
+            if LabelKey.stepsLabels(key: key, command: flags.contains(.command), control: flags.contains(.control),
+                                    option: flags.contains(.option)) {
+                onAction?("l")
+            }
+            return
+        }
         if KeyLegend.heldKeys.contains(key) {
             input?.keyDown(key)
         } else if !key.isEmpty {

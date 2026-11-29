@@ -51,6 +51,12 @@ struct MapsSettingsTab: View {
         Set(model.catalog.map(\.name))
     }
 
+    /// The id `build_city.sh` takes for an installed map: its recipe's id, or the folder name when no recipe matches.
+    private func recipeId(_ entry: CityEntry) -> String {
+        let folder = entry.directory.lastPathComponent
+        return model.recipes.recipes.first { $0.folder == folder }?.id ?? folder
+    }
+
     private var memoryGB: Double {
         #if DEBUG
         // Test hook for the screenshots, Debug builds only: GULLFIRE_FAKE_RAM_GB=8 shows the list as a small Mac sees it.
@@ -87,6 +93,11 @@ struct MapsSettingsTab: View {
                     ForEach(model.catalog) { entry in
                         LabeledContent(model.recipes.displayName(forFolder: entry.directory.lastPathComponent)) {
                             Text("\(CityPickerView.area(entry)), \(CityPickerView.disk(entry)) on disk")
+                                .foregroundStyle(.secondary)
+                        }
+                        // A map with no names and no kept raw data: say which command adds them (1.4 D8).
+                        if let line = NamesBuild.missingNamesLine(directory: entry.directory, recipeId: recipeId(entry)) {
+                            Text(line)
                                 .foregroundStyle(.secondary)
                         }
                     }

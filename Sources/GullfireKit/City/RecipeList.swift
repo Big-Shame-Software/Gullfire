@@ -53,15 +53,36 @@ public struct RecipeList: Codable, Sendable, Equatable {
 
     public let format: Int
     public let recipes: [Recipe]
+    /// Words that a building or landmark name must not contain as a whole word (case-insensitive). Such names are
+    /// never written into a package or shown. Optional, so a list without the field still decodes.
+    public let excludedNames: [String]?
 
-    public init(format: Int, recipes: [Recipe]) {
+    public init(format: Int, recipes: [Recipe], excludedNames: [String]? = nil) {
         self.format = format
         self.recipes = recipes
+        self.excludedNames = excludedNames
     }
 
     /// Reads a recipe list from a JSON file.
     public static func load(_ url: URL) throws -> RecipeList {
         try JSONDecoder().decode(RecipeList.self, from: Data(contentsOf: url))
+    }
+
+    /// True when any word appears in `name` as a whole word, ignoring case. A word boundary is the start or end of
+    /// the string or any character that is not a letter or a digit, so "Trump's" matches and "Trumpet" does not.
+    /// Empty words never match.
+    public static func isExcluded(_ name: String, words: [String]) -> Bool {
+        func isWordCharacter(_ c: Character) -> Bool { c.isLetter || c.isNumber }
+        for word in words where !word.isEmpty {
+            var search = name.startIndex..<name.endIndex
+            while let found = name.range(of: word, options: .caseInsensitive, range: search) {
+                let startsWord = found.lowerBound == name.startIndex || !isWordCharacter(name[name.index(before: found.lowerBound)])
+                let endsWord = found.upperBound == name.endIndex || !isWordCharacter(name[found.upperBound])
+                if startsWord && endsWord { return true }
+                search = found.upperBound..<name.endIndex
+            }
+        }
+        return false
     }
 
     /// The recipes this Mac can build that are not installed, in the list's order. Memory is always checked. Disk is

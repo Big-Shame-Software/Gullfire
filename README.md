@@ -8,9 +8,9 @@
 
 Gullfire is a native macOS app that flies a simulated aircraft over a real city, drawn as green hidden-line wireframes on black.
 
-In 1981 a movie imagined what a navigation computer would show a pilot coming in over a city at night: green lines on black, every building a box. We liked it enough to build it with real map data. Gullfire 1.3.0 is source only: there is no download, so you build it yourself. It needs macOS 27 on Apple silicon, Xcode 27, XcodeGen and uv. It does not do anything useful. I'm serious. It flies over Chicago and, if you build the bigger maps, much of Cook County, very carefully.
+In 1981 a movie imagined what a navigation computer would show a pilot coming in over a city at night: green lines on black, every building a box. We liked it enough to build it with real map data. Gullfire 1.4.0 is source only: there is no download, so you build it yourself. It needs macOS 27 on Apple silicon, Xcode 27, XcodeGen and uv. It does not do anything useful. I'm serious. It flies over Chicago and, if you build the bigger maps, much of Cook County, very carefully.
 
-<p align="center"><img src=".github/screenshots/c6-flight-scenic.png" alt="Gullfire flying the Scenic route over the Chicago map: tall towers drawn as green lines on black, with the key list at the bottom right." width="720"></p>
+<p align="center"><img src=".github/screenshots/c8-flight-scenic.png" alt="Gullfire flying the Scenic route over the Chicago map: tall towers drawn as green lines on black, with landmark names such as Willis Tower in boxes above them, the key list at the bottom left, the route list at the bottom and the flight readout in a strip along the bottom edge." width="720"></p>
 
 ## What it does
 
@@ -18,10 +18,13 @@ In 1981 a movie imagined what a navigation computer would show a pilot coming in
 - You fly it yourself, or the autopilot takes it round a cruise route: Scenic, or River, which follows the river's centreline.
 - Six street routes, which fly low along the city's streets.
 - Three colour schemes, a HUD and a performance overlay.
+- A corner map (Tab): the roads, the water, your route and the aircraft, from above. It can show where suburbs meet.
+- A line on the HUD that says where you are: the street, a landmark if one is close, and the suburb or town if it is not Chicago.
+- Names in the 3D view (L): landmarks, then streets, then neighbourhoods.
 - Music: a piece by Erik Satie, your own music folder, a cathedral track, or a MIDI file you choose.
 - Never uses the network while it runs.
 
-<p align="center"><img src=".github/screenshots/c6-flight-river.png" alt="Gullfire on the River route, flying along the river between rows of wireframe buildings." width="720"></p>
+<p align="center"><img src=".github/screenshots/c8-flight-river.png" alt="Gullfire on the River route, flying along the river between rows of wireframe buildings, with landmark names in boxes and street names such as E Wacker Dr in smaller type on the ground." width="720"></p>
 
 ## What it doesn't do yet
 
@@ -31,7 +34,12 @@ In 1981 a movie imagined what a navigation computer would show a pilot coming in
 - The River route can drop to about 33 frames a second for a few seconds during a long full-screen flight. The cause is not known yet.
 - In full-screen 5K runs, memory use moves between about 630 MB and 930 MB. The cause is not known yet.
 - Something outside the app can briefly hide its window during a run. We have seen it, and have not found the cause.
-- VoiceOver reads Settings and the route announced when you press C. It does not yet read the route hint at launch or the key list.
+- VoiceOver reads Settings and the route announced when you press C. It does not yet read the route hint at launch or the key list. We did not rework VoiceOver in 1.4. The HUD is still one combined VoiceOver element, now with the where-you-are line in it. The corner map and the names in the 3D view are not read.
+- With the corner map on, each start can hitch for 300 to 700 ms in the first two seconds. 1.3 does the same. The cause is not known yet.
+- At the start of endless flight the autopilot can stall for a moment. 1.4 changed how it reads roof heights there, and the stall did not come back in our later runs. That does not prove it is gone.
+- Suburb borders on the corner map are approximate. A border can stop up to about 20 m short at each end. Where three places meet, up to 40 m of a border can be missing. A place deep inside the near map's window has no border in it, so it gets no name there. A name the aircraft flies over stays hidden until the near map recentres.
+- Neighbourhood names come from Overture and have gaps. Gage Park, Humboldt Park, Logan Square and New City are not in the data, so they have no name until a later Overture release has them. On Cook County the neighbourhood names are Chicago's, so the suburbs get none.
+- A map built with 1.3 has no names. `Tools/build_city.sh <id> --labels` adds all of them (see The map and names). The app adds street and landmark names by itself only where a `raw` folder sits beside the installed map, and a normal install leaves `raw` out.
 - In our test of 1,176 start positions around the Loop, flown for two minutes each, one entry circled a block and brushed a roof after about 75 seconds (62 did in 1.2.0). Seven entries took longer than two minutes to join; all joined within 2 minutes 32 seconds. Entering from too high can still make the aircraft circle before it joins.
 - Downtown, where the towers rule out most joins, few or no streets can be picked, so pick mode can show nothing there.
 - Picking a street, and endless flight with it, is an alpha feature. It works, and it will change. Expect streets that cannot be picked, and the odd rough join.
@@ -41,10 +49,10 @@ In 1981 a movie imagined what a navigation computer would show a pilot coming in
 ## Use
 
 1. Build the app. See Build below. You should see the build finish with no errors.
-2. Build Chicago's map with `Tools/build_chicago.sh`. See Getting a city below. You should see seven steps print in turn, with each one's time.
-3. Open the app: `open DerivedData/Build/Products/Release/Gullfire.app`. You should see the flight over Chicago, starting on the Scenic route, with the key list at the bottom right.
+2. Build Chicago's map with `Tools/build_chicago.sh`. See Getting a city below. You should see eight numbered steps print in turn, with each one's time.
+3. Open the app: `open DerivedData/Build/Products/Release/Gullfire.app`. You should see the flight over Chicago, starting on the Scenic route, with the key list at the bottom left.
 
-Start the app and it flies the Scenic route on autopilot. The list of routes appears at the bottom of the window at launch, with the line PRESS C FOR THE NEXT ROUTE. Press C to change the route.
+Start the app and it flies the Scenic route on autopilot. The list of routes appears at the bottom of the window at launch, centred above the bottom strip, with the line PRESS C FOR THE NEXT ROUTE. It moves up if the key list or the corner map is in its way. Press C to change the route.
 
 | Key | Action |
 |---|---|
@@ -62,15 +70,17 @@ Start the app and it flies the Scenic route on autopilot. The list of routes app
 | C | Next route, and show the list of routes at the bottom of the window |
 | B | Cycle the colour scheme (Default, Brand, Lime) |
 | P | Show or hide the performance overlay |
-| H | Cycle the readout: off, then the flight information, then the flight information with the performance and session lines |
-| K | Show or hide the key list (shown bottom right at the start). In a short window the list scrolls |
+| H | Cycle the readout: off (at launch), then the flight information, then the flight information with the performance lines |
+| K | Show or hide the key list (shown bottom left at the start). In a short window the list scrolls |
+| Tab | Corner map: off, whole map, whole map with suburb borders, the 5 km around the aircraft, off. Does nothing with ⌘, ⌃ or ⌥ |
+| L | Names in the 3D view: off, landmarks, landmarks and streets, landmarks, streets and areas, off. Does nothing with ⌘, ⌃ or ⌥ |
 | G | Show or hide the glider (listed only when a model file is installed; see Adding a glider) |
 | F | Full screen |
 | N | Next music track (not in cathedral mode) |
 | M | Music on or off |
 | , (comma) | Play or pause the music |
 
-Every key also has a menu item in the Flight, Music and View menus. Music plays from a folder you choose in Settings (Gullfire > Settings), in a random order with a crossfade (5 seconds unless you change it), and starts when you press M: the app is silent at launch. It pauses while the window is hidden; a Settings switch turns that off. Settings also has a cathedral button (a building icon, no text). It looks for a track of about 3 minutes 33 seconds in your music folder and your Music library, and offers the one it finds with a fade slider. Playing it loops that one track with the fade, which starts at the longest the track allows. "Back to My Music Folder" returns to the shuffle. A connected game controller uses the left stick, triggers and shoulder buttons.
+Most keys also have a menu item in the Flight, Music and View menus. Tab and L do not: they are keys only. Music plays from a folder you choose in Settings (Gullfire > Settings), in a random order with a crossfade (5 seconds unless you change it), and starts when you press M: the app is silent at launch. It pauses while the window is hidden; a Settings switch turns that off. Settings also has a cathedral button (a building icon, no text). It looks for a track of about 3 minutes 33 seconds in your music folder and your Music library, and offers the one it finds with a fade slider. Playing it loops that one track with the fade, which starts at the longest the track allows. "Back to My Music Folder" returns to the shuffle. A connected game controller uses the left stick, triggers and shoulder buttons.
 
 With no music folder or file set, M plays the demo piece, Erik Satie's *Gymnopédie No. 1*, endlessly. Settings also offers the piece endless or as a loop, or a MIDI file you choose. The sound is our own synthesized pad and reverb, with no samples and no recordings.
 
@@ -92,11 +102,43 @@ Without a street graph in the city package, U says so and does nothing else. See
 
 I lets you pick a street. The pointer is free. Move it over the flight view and the HUD names the street under it. Click to fly that street, then carry on as endless flight. Only streets that can start a loop are offered. The build marks them, and about half of Chicago's streets qualify, so none is offered where the towers rule out the joins. While pick mode is on, those streets are drawn as yellow lines over the city: thin for each one within about 4 km, thick for the one under the pointer, thickest for the one you picked. A click snaps to the nearest of them within 1.5 km. A click with none that near finds no street, and so does a click on the sky or the lake. If a street still cannot start a loop, the nearest one that can is flown and the HUD says which. Buildings in front hide them. The mode stays on after a click, so you can pick another street. I or Esc leaves it, and the lines go. Pick mode and mouse flight never run together.
 
+### The map and names
+
+**The corner map.** Tab steps the map in the bottom-right corner. It shows the roads, the water (dotted), the route you are flying (dashed) and the aircraft (a chevron in a ring), from above, north up. The steps are:
+
+1. Off.
+2. The whole map.
+3. The whole map with suburb borders.
+4. The 5 km around the aircraft. It recentres when the aircraft has gone more than 625 m from its centre.
+5. Off again.
+
+Borders are dotted lines on a black casing, so they stand out from the water by their dots and not by colour. They are on the third and fourth steps only, because on Cook County the whole map with every border was too busy. On the near map, the places either side of a border are named. A map with no borders (`chicago` and `chicagowide` have only Chicago) looks the same on the two whole-map steps. The map is not clickable: flying to a point you click on it is not in 1.4.
+
+**The HUD.** The app draws the HUD itself now. With H on, the mode and the where-you-are line are at the top left. Altitude, height, speed, heading and position are in one strip along the bottom. The key list is at the bottom left, and the corner map at the bottom right above the strip. With H off, neither the top-left block nor the strip is shown; notices and the endless line still are.
+
+**The where-you-are line.** It reads `NEAR <STREET>`, then ` / <LANDMARK>` when a landmark is within 400 m, then ` / IN <PLACE>` when the aircraft is in a suburb or town. The map's home city, Chicago on the Chicago maps, is left out. A street counts within 150 m. With no street in range, the line reads `IN <PLACE>`, and with nothing in range there is no line. For example: `NEAR DOBSON ST / IN EVANSTON`.
+
+**Names in the 3D view.** L steps Off, landmarks, landmarks and streets, then landmarks, streets and areas (neighbourhood names), then Off. A notice says which. The three kinds look different by box, plate, spacing and size, and by brightness, never by colour: landmarks sit in a box on a stem, streets on a black plate in smaller type, and areas in wide-spaced, larger type with no plate. A name is hidden whole when a building is in front of it, and it fades in and out over a quarter of a second. Names on the exclusion list in `Resources/Recipes/recipes.json` are never drawn, and never shown in the where-you-are line.
+
+**Where the names come from.** Two optional files sit in each map's folder: `map.bin` (the roads, by class, for the corner map) and `labels.json` (the names, the places and the borders). The build writes them as its last numbered step. A map without them still flies. Without `labels.json`, pressing L to streets says "LABELS: NO STREET NAMES IN THIS MAP" once.
+
+- **Maps built with 1.3.** When such a map opens, still has its `raw` folder and lacks the two files, the app builds them in the background, with no download. The HUD shows ADDING NAMES and a percentage, then NAMES ADDED. That is street and landmark names only: the places, borders and neighbourhood names need two more Overture layers (`division_area`, and `division` for the place points) that 1.3 did not download. Without them the where-you-are line never says `IN <PLACE>`, and the near map has no borders and no names.
+- **Without `raw`.** The install leaves `raw` out, so a normal install has none. Settings ▸ Maps then shows `No street names: run Tools/build_city.sh <id> --labels`.
+- **The command.** From the project folder, with the id from the table in Bigger maps:
+
+```bash
+Tools/build_city.sh chicagocity --labels
+```
+
+It works on a map you built before, in `Cities/<folder>` in the project folder, and needs that folder's `raw`. With no `raw` there, it stops and tells you to build the map first, and downloads nothing. If either division layer is missing, it says how big the download is (about 28 MB for the Cook County box, less for the smaller maps) and asks before it downloads. `--yes` skips the question. It then writes `map.bin` and `labels.json` and copies just those two into the installed folder. It does not rebuild or reinstall the map. `chicago` and `chicagowide` get no suburb names or borders even so: their box holds only Chicago.
+
+The app never downloads or builds anything for this except the background build above, which reads only files already on disk.
+
 ### About and the credit line
 
 **Gullfire > About Gullfire** opens the About window. It shows the version and the build number, and the map credit once a city is loaded. It follows the light or dark appearance of your Mac.
 
-<p align="center"><img src=".github/screenshots/c6-about-light.png" alt="The About window in light appearance: the publisher mark, the Gullfire icon, Version 1.3.0 (6), the tagline, the shelf line, the OpenStreetMap and Overture credit, the N©! line and the public-domain line." width="300"> <img src=".github/screenshots/c6-about-dark.png" alt="The About window in dark appearance, with the same lines." width="300"></p>
+<p align="center"><img src=".github/screenshots/c6-about-light.png" alt="The About window in light appearance: the publisher mark, the Gullfire icon, Version 1.4.0 (7), the tagline, the shelf line, the OpenStreetMap and Overture credit, the N©! line and the public-domain line." width="300"> <img src=".github/screenshots/c6-about-dark.png" alt="The About window in dark appearance, with the same lines." width="300"></p>
 
 ### Getting a city
 
@@ -106,7 +148,9 @@ Run this one command from the project folder:
 Tools/build_chicago.sh
 ```
 
-It needs the network once, to download the map data, plus uv and Xcode 27. Later runs keep the download. It runs seven steps and prints each one with its time. It fetches the Overture and OpenStreetMap data and packs the city package. It writes the Scenic and River routes, then the street routes for seeds 1 to 6, then the street graph. Next it marks which of those streets can start a loop. The last step installs the package where Gullfire looks for it.
+It needs the network once, to download the map data, plus uv and Xcode 27. Later runs keep the download. It runs eight numbered steps and prints each one with its time. It fetches the Overture and OpenStreetMap data, including the `division_area` and `division` layers that the place and neighbourhood names need, and packs the city package. It writes the Scenic and River routes, then the street routes for seeds 1 to 6, then the street graph. Next it marks which of those streets can start a loop, then writes the names (`map.bin` and `labels.json`). Last it installs the package where Gullfire looks for it.
+
+The next paragraph gives timings and sizes from before the names step and the two division layers were added. They are 1.3 figures. The names step took about 1 second on Chicago and 11 seconds on Cook County in our test; we have not re-measured the whole build.
 
 On one Mac (Apple silicon, macOS 27, Overture release 2026-10-21.0), the first run from an empty `Cities` folder took about 50 seconds. The fetch step, which includes the download, took 17 seconds of that; packing took 14 seconds; the street routes took 17 seconds. Later runs, with the data already downloaded, took about 20 seconds. The package is about 41 MB. The `raw` folder beside it holds the downloaded input, 56 MB. The app does not need it, and the install leaves it out, but the street-route tool reads it, so keep it in `Cities/Chicago` if you want more routes.
 
@@ -149,11 +193,13 @@ Tools/build_city.sh chicagowide
 
 The memory and disk columns are estimates with a margin. The times were measured on one Mac, so a Mac with fewer cores will take longer, and the downloads depend on your connection.  The longest step on the big maps is marking which streets can start a loop, which uses every core, so it takes longer on a Mac with fewer. The build downloads Overture release 2026-10-21.0, the one these maps were tested on. Overture keeps only its last few releases, so it will drop that one in time. Then the script stops before downloading and says so; `--overture-release latest` builds from the newest release, which we have not tested. The Cook County box is its bounding rectangle, so it takes in parts of the neighbouring counties. Citywide includes inner suburbs such as Oak Park and Cicero; Evanston is just outside it.
 
-<p align="center"><img src=".github/screenshots/c7-flight-cook-dark.png" alt="Gullfire flying the street-1 route over the Cook County map: wireframe suburban houses in green lines on black, the river in blue, a dense city on the horizon, and the key and route lists on the right and bottom." width="720"></p>
+<p align="center"><img src=".github/screenshots/c8-flight-cook.png" alt="Gullfire over Evanston on the Cook County map, with street names on the ground and the line NEAR HARVARD TER / IN EVANSTON at the top left. The corner map at the bottom right shows the 5 km around the aircraft, with the dotted Howard Street border between EVANSTON and CHICAGO and the names SKOKIE and LINCOLNWOOD." width="720"></p>
 
-**Only one Mac has built these.** Every figure above comes from one 48 GB, 14-core Mac. Before it downloads anything, the script checks this Mac's memory and free disk against the map's needs and stops, with nothing downloaded, if either is short; `--force` overrides it. Settings ▸ Maps lists what you have built and the sizes this Mac can build, with the command to copy. The app never downloads or builds anything.
+**Names for these maps.** The build now also downloads two small Overture layers, `division_area` and `division`, and writes `map.bin` and `labels.json` (see The map and names). Together they add about 28 MB to the download on Cook County, less on the smaller maps; the table's Download column is the 1.3 figure and does not include them. For a map you built with 1.3, run `Tools/build_city.sh <id> --labels`: it downloads only the missing layers, after asking, and does not rebuild the map.
 
-**Flying them.** The three biggest maps draw only what is within 5 km of the aircraft, with a fade at the edge, so a skyline more than 5 km away is not drawn. On that same Mac the windowed footprint peaked at 525 MB on Cook County and 754 MB on Citywide over an hour of endless flight (about 90 km flown); Citywide took about 58 frames a second in a short attended run. Slower Macs have not been tried.
+**Only one Mac has built these.** Every figure above comes from one 48 GB, 14-core Mac. Before it downloads anything, the script checks this Mac's memory and free disk against the map's needs and stops, with nothing downloaded, if either is short; `--force` overrides it. Settings ▸ Maps lists what you have built and the sizes this Mac can build, with the command to copy. The app never downloads anything, and builds nothing but the names (see The map and names).
+
+**Flying them.** The three biggest maps draw only what is within 5 km of the aircraft, with a fade at the edge, so a skyline more than 5 km away is not drawn. On that same Mac the windowed footprint peaked at 525 MB on Cook County and 754 MB on Citywide over an hour of endless flight (about 90 km flown); Citywide took about 58 frames a second in a short attended run. Slower Macs have not been tried. Those are 1.3 figures. 1.4 draws lines in a way that lowers the graphics driver's memory: in the same one-hour flight over Citywide, run offscreen, the peak went from 922 MB to 758 MB. We have not repeated the windowed hour.
 
 ### Street routes
 
@@ -163,7 +209,7 @@ The script writes six street routes, `street-1` to `street-6`: low flights along
 uv run --with numpy --with shapely Tools/make_street_routes.py Cities/Chicago --seeds 7 8
 ```
 
-<p align="center"><img src=".github/screenshots/c6-flight-street1.png" alt="Gullfire flying low along a street on the street-1 route, with wireframe buildings on either side and the key list on the right." width="720"></p>
+<p align="center"><img src=".github/screenshots/c8-flight-street1.png" alt="Gullfire flying low along a street on the street-1 route, with landmark and street names, the line NEAR E CHICAGO AVE at the top left, and the corner map at the bottom right showing the dashed route and the aircraft." width="720"></p>
 
 ### Street graph
 

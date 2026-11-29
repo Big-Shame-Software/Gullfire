@@ -130,6 +130,37 @@ public final class Renderer {
     private let lineBuffer: MTLBuffer
     private let slots: [FrameSlot]
     private let residency: MTLResidencySet
+    /// The corner map (Tab): drawn over the city each frame, its texture rebuilt only when its inputs change.
+    private let corner: CornerMapRenderer
+    /// The HUD's text (1.4 step 3): drawn over the scene and the corner map, with no depth. Set `hudRects` and `hudRuns`
+    /// before each frame; an empty list draws nothing.
+    private let text: TextRenderer
+    public var hudRects: [TextRect] = []
+    public var hudRuns: [TextRun] = []
+    /// The 3D view's labels (1.4 step 4): rectangles and runs with a depth, drawn after the scene (depth tested, so a label
+    /// behind a building is hidden) and before the HUD. Set by the app each frame from `LabelPlacer` and `LabelFrame`.
+    public var labelRects: [TextRect] = []
+    public var labelRuns: [TextRun] = []
+    /// The corner map's mode. Off draws nothing and costs nothing.
+    public var mapMode: CornerMapMode {
+        get { corner.mode }
+        set { corner.mode = newValue }
+    }
+    /// Takes the corner map's roads from a package whose map.bin was written after launch (automatic names, 1.4 D8).
+    public func reloadCornerRoads(city: CityPackage) throws {
+        guard let map = try city.mapRoads() else { return }
+        try corner.reloadRoads(map)
+    }
+
+    /// The route the corner map draws (the flown route), set by the app. Nil draws no route.
+    public var mapRoute: Route?
+    /// The aircraft the corner map marks, set by the app every frame. Independent of the 3D aircraft's visibility.
+    public var mapAircraft: AircraftPose?
+    /// Map texture builds so far, the main-thread encode time of the last one, and the time from the map being asked
+    /// for to its first texture (measurement only).
+    public var mapStats: (builds: Int, encodeMs: Double, readyMs: Double?) {
+        (corner.rebuilds, corner.lastEncodeMs, corner.lastReadyMs)
+    }
     private let inflight = DispatchSemaphore(value: Renderer.framesInFlight)
     private let stats = GPUStats()
     private var nextSlot = 0
@@ -253,6 +284,11 @@ public final class Renderer {
         linePipeline = try pipeline("lineV", "lineF", blendLines: true)
         milestones.append(("pipelines built", CACurrentMediaTime()))
         checkpoint("pipelines built")
+        let residencySet = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
+        corner = try CornerMapRenderer(device: device, queue: queue, residency: residencySet, city: city,
+                                       compiler: compiler, framesInFlight: Renderer.framesInFlight)
+        text = try TextRenderer(device: device, compiler: compiler, residency: residencySet,
+                                framesInFlight: Renderer.framesInFlight)
 
         func depthState(write: Bool) throws -> MTLDepthStencilState {
             let d = MTLDepthStencilDescriptor()
@@ -328,13 +364,12 @@ public final class Renderer {
 
         target = try OffscreenTarget(device: device, width: width, height: height, makeResolve: offscreen)
 
-        let set = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         var allocations: [MTLAllocation] = [solidBuffer, lineBuffer]
         for slot in built { allocations += slot.uniforms + slot.aircraftUniforms + slot.overlayBuffers + slot.overlayUniforms }
-        set.addAllocations(allocations + target.allocations)
-        set.commit()
-        queue.addResidencySet(set)
-        residency = set
+        residencySet.addAllocations(allocations + target.allocations + corner.allocations + text.allocations)
+        residencySet.commit()
+        queue.addResidencySet(residencySet)
+        residency = residencySet
         milestones.append(("residency set committed", CACurrentMediaTime()))
         checkpoint("residency set committed")
         startupTimes = milestones
@@ -416,6 +451,7 @@ public final class Renderer {
         let waitStart = CACurrentMediaTime()   // measurement only: the pacing is unchanged
         inflight.wait()
         lastInflightWaitMs = (CACurrentMediaTime() - waitStart) * 1000
+        let slotIndex = nextSlot
         let slot = slots[nextSlot]
         nextSlot = (nextSlot + 1) % slots.count
         // The token just granted means the GPU has finished the frame that used this slot.
@@ -476,6 +512,15 @@ public final class Renderer {
             lastSegmentsDrawn = city.manifest.segmentCount
         }
 
+        // The corner map's inputs for this frame. Its texture, if it changed, is encoded into this frame's commands below.
+        if corner.mode.isOn {
+            corner.prepare(drawableWidth: width, drawableHeight: height, palette: palette, aircraft: mapAircraft, route: mapRoute)
+        }
+        // The place names of the near view (1.4 suburb names) are drawn with the HUD's text, after its runs.
+        let mapNames = corner.mode.isOn ? corner.nameRuns : []
+        text.prepare(slot: slotIndex, rects: hudRects, runs: mapNames.isEmpty ? hudRuns : hudRuns + mapNames,
+                     labelRects: labelRects, labelRuns: labelRuns, drawableWidth: width, drawableHeight: height)
+
         let pass = MTL4RenderPassDescriptor()
         pass.colorAttachments[0].texture = target.msaa
         pass.colorAttachments[0].resolveTexture = resolve
@@ -491,6 +536,9 @@ public final class Renderer {
 
         let commands = slot.commandBuffer
         commands.beginCommandBuffer(allocator: slot.allocator)
+        if corner.mode.isOn {
+            corner.encodeTexture(commands: commands, slot: slotIndex, palette: palette)
+        }
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
             throw RenderError.gpu("could not create a render encoder")
         }
@@ -535,27 +583,33 @@ public final class Renderer {
                 guard !runs.isEmpty else { continue }
                 encoder.setArgumentTable(slot.lineTables[group.rawValue], stages: [.vertex, .fragment])
                 for run in runs {
-                    encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6,
+                    encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4,
                                            instanceCount: run.count, baseInstance: run.first - range.first)
                     calls += 1
                 }
             } else {
                 guard range.count > 0 else { continue }
                 encoder.setArgumentTable(slot.lineTables[group.rawValue], stages: [.vertex, .fragment])
-                encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: range.count)
+                encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: range.count)
                 calls += 1
             }
         }
         if aircraft != nil, aircraftLines != nil {
             encoder.setArgumentTable(slot.aircraftLineTable, stages: [.vertex, .fragment])
-            encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: aircraftSegmentCount)
+            encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: aircraftSegmentCount)
             calls += 1
         }
         for (i, count) in overlaySegments.enumerated() where count > 0 {
             encoder.setArgumentTable(slot.overlayTables[i], stages: [.vertex, .fragment])
-            encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
+            encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
             calls += 1
         }
+        if corner.mode.isOn {
+            corner.encodeOverlay(encoder: encoder, slot: slotIndex, drawableWidth: width, drawableHeight: height,
+                                 palette: palette, aircraft: mapAircraft)
+        }
+        // The labels, then the HUD last: the labels are laid out clear of the map and the lists, and the HUD is never covered.
+        text.encode(encoder: encoder, slot: slotIndex)
         encoder.endEncoding()
         commands.endCommandBuffer()
         lastDrawCalls = calls

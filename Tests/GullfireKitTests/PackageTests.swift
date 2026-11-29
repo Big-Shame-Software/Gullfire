@@ -112,6 +112,17 @@ struct PackageTests {
         #expect(bad == 0, "water segments on the box boundary: \(bad)")
     }
 
+    @Test(.enabled(if: PackageTests.built)) func excludedNamesAreFilteredOutOfChicagoLandmarks() throws {
+        let p = try CityPackage.open(directory: Self.chicago)
+        let all = try p.landmarks()
+        let kept = try p.landmarks(excluding: ["Trump"])
+        #expect(!kept.contains { RecipeList.isExcluded($0.name, words: ["Trump"]) })
+        #expect(kept.contains { $0.name.contains("Willis Tower") })
+        // Holds for a package written before the filter (one name dropped at read time) and after it (none to drop).
+        #expect(kept.count == all.count - all.filter { RecipeList.isExcluded($0.name, words: ["Trump"]) }.count)
+        #expect(all.count - kept.count <= 1)
+    }
+
     @Test(.enabled(if: PackageTests.built)) func manifestHasNoAbsolutePaths() throws {
         let text = try String(contentsOf: Self.chicago.appendingPathComponent("manifest.json"), encoding: .utf8)
         #expect(!text.contains(NSHomeDirectory()))

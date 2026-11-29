@@ -24,6 +24,50 @@ public final class RoofCache: @unchecked Sendable {
     }
 }
 
+/// The tallest roof within 30 m of each sample of one route: the radius `Autopilot.elevatedAim` reads, one value per sample. Worked
+/// out the first time it is needed and kept, as `RoofCache` does at 60 m, and `prefill` fills every sample ahead of time, so the
+/// hand-back need not do it on the main thread. Prefill may run on a background queue while the main thread reads: each entry
+/// is written once, under the lock, and a read that finds an entry empty works it out itself (the same answer).
+public final class NearRoofCache: @unchecked Sendable {
+    private var values: [Double]
+    private let lock = NSLock()
+
+    /// `count` is the route's sample count.
+    public init(count: Int) {
+        values = Array(repeating: .nan, count: max(0, count))
+    }
+
+    /// Fills every sample's entry that is still empty.
+    public func prefill(route: Route, obstacles: ObstacleSource) {
+        for index in route.samples.indices {
+            if known(index) != nil { continue }
+            let sm = route.samples[index]
+            store(Autopilot.roofHeight(east: sm.east, north: sm.north, radius: 30, obstacles: obstacles), at: index)
+        }
+    }
+
+    func roof(index: Int, sample: Route.Sample, obstacles: ObstacleSource) -> Double {
+        if let value = known(index) { return value }
+        let value = Autopilot.roofHeight(east: sample.east, north: sample.north, radius: 30, obstacles: obstacles)
+        store(value, at: index)
+        return value
+    }
+
+    private func known(_ index: Int) -> Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard index >= 0, index < values.count, !values[index].isNaN else { return nil }
+        return values[index]
+    }
+
+    private func store(_ value: Double, at index: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard index >= 0, index < values.count, values[index].isNaN else { return }
+        values[index] = value
+    }
+}
+
 /// The cruise autopilot. A pure function of the aircraft's position and the route,
 /// apart from the last route index, which only speeds up the search. It chases a point on the
 /// route ahead of the aircraft, so it rejoins after manual flight without a special case.
@@ -192,8 +236,9 @@ extension Autopilot {
 
     /// The first route sample among `count` candidates at `from + offset + i * stride` (wrapping) that is 30 m above the roofs
     /// around it and, when `glide` is set, glide-feasible from the aircraft (`glideFeasible`). nil when none is.
+    /// `roofs`, when given, supplies the 30 m roof heights of the route's samples (the same values, read from the cache).
     static func elevatedAim(from k0: Int, offset: Int, stride: Int, count: Int, s: FlightState, route: Route,
-                            obstacles: ObstacleSource, glide: Bool) -> Int? {
+                            obstacles: ObstacleSource, glide: Bool, roofs: NearRoofCache? = nil) -> Int? {
         guard route.count > 0 else { return nil }
         for i in 0..<count {
             let k = (k0 + offset + i * stride) % route.count
@@ -202,7 +247,9 @@ extension Autopilot {
                 let dE = sm.east - s.east, dN = sm.north - s.north
                 guard glideFeasible(altitude: s.altitude, aimAltitude: sm.altitude, distance: (dE * dE + dN * dN).squareRoot()) else { continue }
             }
-            if sm.altitude - roofHeight(east: sm.east, north: sm.north, radius: 30, obstacles: obstacles) >= 30 { return k }
+            let roof = roofs?.roof(index: k, sample: sm, obstacles: obstacles)
+                ?? roofHeight(east: sm.east, north: sm.north, radius: 30, obstacles: obstacles)
+            if sm.altitude - roof >= 30 { return k }
         }
         return nil
     }
@@ -241,8 +288,9 @@ extension Autopilot {
 
     /// The control for one step of a hand-back, or nil when it is over (`state` is then nil and the caller follows the
     /// route from `index`). The caller replaces the pilot's input while a hand-back runs.
+    /// `roofs` is the route's 30 m roof cache (`NearRoofCache`), or nil to compute each roof as needed: the same control either way.
     public static func handBackControl(for s: FlightState, route: Route, obstacles: ObstacleSource, state: inout HandBack?,
-                                       tuning t: FlightTuning) -> (control: ControlInput, index: Int)? {
+                                       tuning t: FlightTuning, roofs: NearRoofCache? = nil) -> (control: ControlInput, index: Int)? {
         guard var hb = state, route.count > 0 else { state = nil; return nil }
         let here = route.nearestIndex(east: s.east, north: s.north)
 
@@ -268,8 +316,8 @@ extension Autopilot {
                 // The first route sample from here on that is itself 30 m above the roofs around it.
                 // (Glide-feasible from here first; if no sample on the route is, the first elevated one as before.)
                 let k0 = hb.startIndex ?? here
-                let chosen = elevatedAim(from: k0, offset: 0, stride: 1, count: route.count, s: s, route: route, obstacles: obstacles, glide: true)
-                    ?? elevatedAim(from: k0, offset: 0, stride: 1, count: route.count, s: s, route: route, obstacles: obstacles, glide: false)
+                let chosen = elevatedAim(from: k0, offset: 0, stride: 1, count: route.count, s: s, route: route, obstacles: obstacles, glide: true, roofs: roofs)
+                    ?? elevatedAim(from: k0, offset: 0, stride: 1, count: route.count, s: s, route: route, obstacles: obstacles, glide: false, roofs: roofs)
                 guard let aim = chosen else { state = nil; return nil }
                 hb.aimIndex = aim
                 break
@@ -318,7 +366,7 @@ extension Autopilot {
                 state = nil
                 return nil
             }
-            let found = elevatedAim(from: aimIndex, offset: 5, stride: 5, count: 60, s: s, route: route, obstacles: obstacles, glide: true)
+            let found = elevatedAim(from: aimIndex, offset: 5, stride: 5, count: 60, s: s, route: route, obstacles: obstacles, glide: true, roofs: roofs)
             guard let next = found else { state = nil; return nil }
             hb.aimIndex = next
             aimIndex = next
@@ -328,8 +376,8 @@ extension Autopilot {
             // Overflow: the aircraft has passed the aim above the window. Waiting for the window circles it over the aim (the
             // aim moves only inside the window), so the aim moves on now to the next elevated, glide-feasible sample: the
             // next 60 steps of 5 samples, then the whole route once. If none is found, the aim stays.
-            let next = elevatedAim(from: aimIndex, offset: 5, stride: 5, count: 60, s: s, route: route, obstacles: obstacles, glide: true)
-                ?? elevatedAim(from: aimIndex, offset: 1, stride: 1, count: route.count - 1, s: s, route: route, obstacles: obstacles, glide: true)
+            let next = elevatedAim(from: aimIndex, offset: 5, stride: 5, count: 60, s: s, route: route, obstacles: obstacles, glide: true, roofs: roofs)
+                ?? elevatedAim(from: aimIndex, offset: 1, stride: 1, count: route.count - 1, s: s, route: route, obstacles: obstacles, glide: true, roofs: roofs)
             if let n = next {
                 hb.aimIndex = n
                 aimIndex = n

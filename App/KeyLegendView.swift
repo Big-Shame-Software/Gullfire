@@ -1,7 +1,7 @@
 import GullfireKit
 import SwiftUI
 
-/// The key command legend, bottom right (K shows or hides it). Same type and ink as the HUD. Its panel is black, which
+/// The key command legend, bottom left (K shows or hides it). Same type and ink as the HUD. Its panel is black, which
 /// is invisible on the black palettes; where the palette's background is not black (Brand) the panel takes the route
 /// list's fill (the ink at 20 per cent), so the two boxes match. While the autopilot flies, the hand-flying keys say so in words, never by colour alone.
 /// In a window too short for all of it, the rows scroll instead of running off the window.

@@ -36,6 +36,20 @@ struct CullingTests {
         #expect(Self.frustum.intersects(min: SIMD3(-1, -1, -100_001), max: SIMD3(1, 1, -99_999)))
     }
 
+    /// Lines are drawn as 4-vertex triangle strips (1.4 memory fix). Where several blended lines cover one pixel, splitting
+    /// the draw into culled runs can round that pixel's blend one step differently (seen: one byte, 15 against 16). A tile
+    /// culled by mistake changes pixels by far more than one step, so the check fails on any byte off by more than 1 and
+    /// allows a handful of bytes off by exactly 1.
+    static let roundingAllowance = 16
+
+    static func difference(_ a: [UInt8], _ b: [UInt8]) -> (large: Int, byOne: Int) {
+        var large = 0, byOne = 0
+        for (x, y) in zip(a, b) where x != y {
+            if abs(Int(x) - Int(y)) == 1 { byOne += 1 } else { large += 1 }
+        }
+        return (large, byOne)
+    }
+
     static var chicagoBuilt: Bool {
         FileManager.default.fileExists(atPath: PackageTests.chicago.appendingPathComponent("manifest.json").path)
             && MTLCreateSystemDefaultDevice() != nil
@@ -64,9 +78,9 @@ struct CullingTests {
             #expect(renderer.lastTilesTotal == (package.manifest.tiles?.entries.count ?? -1))
             if renderer.lastTilesDrawn < renderer.lastTilesTotal { someFrameCulled = true }
 
-            let mismatches = zip(full, culled).reduce(0) { $0 + ($1.0 == $1.1 ? 0 : 1) }
-            #expect(full.count == culled.count && mismatches == 0,
-                    "camera \(index): \(mismatches) of \(full.count) bytes differ")
+            let d = Self.difference(full, culled)
+            #expect(full.count == culled.count && d.large == 0 && d.byOne <= Self.roundingAllowance,
+                    "camera \(index): \(d.large) bytes differ by more than 1, \(d.byOne) by 1, of \(full.count)")
         }
         #expect(someFrameCulled, "no frame drew fewer tiles than the total, so culling was not exercised")
     }
@@ -85,9 +99,9 @@ struct CullingTests {
             renderer.culling = true
             try renderer.render(camera: camera, palette: .standard)
             let culled = renderer.pixels()
-            let mismatches = zip(full, culled).reduce(0) { $0 + ($1.0 == $1.1 ? 0 : 1) }
-            #expect(full.count == culled.count && mismatches == 0,
-                    "\(view.rawValue) at 640x360: \(mismatches) bytes differ")
+            let d = Self.difference(full, culled)
+            #expect(full.count == culled.count && d.large == 0 && d.byOne <= Self.roundingAllowance,
+                    "\(view.rawValue) at 640x360: \(d.large) bytes differ by more than 1, \(d.byOne) by 1")
         }
     }
 }

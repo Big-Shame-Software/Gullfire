@@ -4,6 +4,7 @@
 # this script and the app's Settings > Maps both read.
 #
 #   Tools/build_city.sh <id> [--build-dir DIR] [--overture-release latest|ID] [--dest DIR] [--no-install] [--force] [--yes] [--check-only]
+#   Tools/build_city.sh <id> --labels [--dest DIR] [--no-install] [--yes] [--check-only]
 #
 #   <id>   chicago, chicagowide, chicagocity or cookcounty (the ids in recipes.json)
 #
@@ -18,7 +19,12 @@
 #   5. write the street routes for seeds 1 to 6 (Tools/make_street_routes.py)
 #   6. write the street graph (streets.json), which endless flight and picking a street use
 #   7. mark which of its streets can start a loop (gullfire-pack loops)
-#   8. install the package (rsync, without raw/) into the app's folder
+#   8. write the label data, map.bin and labels.json (gullfire-pack labels)
+#   9. install the package (rsync, without raw/) into the app's folder
+#
+# --labels runs only the label data on a map already built: it fetches division_area and division (the
+# place points) when either is missing (the small download, asked first), runs step 8, and copies map.bin and labels.json
+# into the installed folder. Nothing else is downloaded or rebuilt.
 #
 # The build is Cities/<folder> in this project (git-ignored), or <DIR>/<folder> with --build-dir. The install goes to
 # ~/Library/Application Support/Gullfire/Cities/<folder> unless --dest or GULLFIRE_INSTALL_DIR
@@ -41,6 +47,7 @@ INSTALL=1
 FORCE=0
 YES=0
 CHECK_ONLY=0
+LABELS=0
 ID=""
 START=$SECONDS
 STEP="setup"
@@ -48,6 +55,7 @@ STEP="setup"
 usage() {
     cat <<'EOF'
 usage: Tools/build_city.sh <id> [--build-dir DIR] [--overture-release latest|ID] [--dest DIR] [--no-install] [--force] [--yes] [--check-only]
+       Tools/build_city.sh <id> --labels [--dest DIR] [--no-install] [--yes] [--check-only]
 
   <id>           chicago, chicagowide, chicagocity or cookcounty (the ids in Resources/Recipes/recipes.json)
   --build-dir DIR build in DIR/<folder> instead of Cities/<folder>. If DIR/<folder>/raw is
@@ -68,6 +76,10 @@ usage: Tools/build_city.sh <id> [--build-dir DIR] [--overture-release latest|ID]
   --yes          do not ask "Continue?" before the download (for scripts).
   --check-only   print the preflight and the check, then stop: exit 0 if this Mac can build the
                  map, 3 if not. Downloads and builds nothing.
+  --labels       write only the label data (map.bin and labels.json) for a map already built, from
+                 its kept raw/ data, and copy them into the installed folder. Downloads only
+                 raw/division_area.geojsonl and raw/division.geojsonl when either is missing (asked
+                 first; --yes skips the question). Does not repack, rebuild or reinstall the map. --force is not used.
 EOF
 }
 
@@ -80,6 +92,7 @@ while [ $# -gt 0 ]; do
         --force) FORCE=1; shift ;;
         --yes) YES=1; shift ;;
         --check-only) CHECK_ONLY=1; shift ;;
+        --labels) LABELS=1; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
         *)
@@ -133,6 +146,103 @@ fi
 CITY_DIR="$CITIES_DIR/$R_FOLDER"
 DEFAULT_DEST="$HOME/Library/Application Support/Gullfire/Cities/$R_FOLDER"
 DEST="${DEST_OVERRIDE:-${GULLFIRE_INSTALL_DIR:-$DEFAULT_DEST}}"
+
+# ---- --labels: the label data only, on a map already built ---------------------------------
+
+labels_only() {
+    local raw="$CITY_DIR/raw"
+    local div="$raw/division_area.geojsonl"
+    local pts="$raw/division.geojsonl"
+    local raw_state div_state pts_state
+    if [ -f "$raw/segment.geojsonl" ] && [ -f "$raw/building.geojsonl.state" ]; then raw_state="present"; else raw_state="missing"; fi
+    if [ -f "$div" ]; then div_state="present (nothing to download)"; else div_state="missing (about 27 MB for CookCounty; less for the smaller maps)"; fi
+    if [ -f "$pts" ]; then pts_state="present (nothing to download)"; else pts_state="missing (about 1 MB for CookCounty; less for the smaller maps)"; fi
+    echo "Labels only: $R_NAME"
+    echo "  folder          $CITY_DIR"
+    echo "  kept raw data   $raw_state"
+    echo "  division_area   $div_state"
+    echo "  division        $pts_state"
+    echo "  installed in    $DEST"
+
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+        echo ""
+        echo "Check only: stopping here. Nothing was downloaded or built."
+        exit 0
+    fi
+
+    STEP="check the kept raw data"
+    if [ "$raw_state" != "present" ]; then
+        echo ""
+        echo "There is no kept raw data for $R_ID in $raw, so the label data cannot be written. Nothing was downloaded." >&2
+        echo "Build the map first: Tools/build_city.sh $R_ID" >&2
+        exit 1
+    fi
+
+    if [ ! -f "$div" ] || [ ! -f "$pts" ]; then
+        if [ "$YES" -ne 1 ]; then
+            if [ ! -t 0 ]; then
+                echo "Standard input is not a terminal and --yes was not given. Nothing was downloaded." >&2
+                echo "Run again with --yes to download it without the question." >&2
+                exit 1
+            fi
+            echo ""
+            echo "The place and neighbourhood names need one more download: Overture division_area and division"
+            echo "(the place points), about 28 MB for the CookCounty box (less for the smaller maps). They go into $raw."
+            printf 'Download them and continue? [y/N] '
+            ANSWER=""
+            read -r ANSWER || true
+            case "$ANSWER" in
+                y|Y) ;;
+                *) echo "Stopped. Nothing was downloaded."; exit 1 ;;
+            esac
+        fi
+        command -v uv >/dev/null || { echo "uv is needed (https://docs.astral.sh/uv/)" >&2; exit 1; }
+        STEP="fetch division_area and division (network)"
+        echo ""
+        echo "==> $STEP"
+        uv run --with overturemaps --with numpy --with shapely Tools/fetch_city.py "$R_ID" --out "$CITIES_DIR" --division-only \
+            ${OVERTURE:+--overture-release "$OVERTURE"}
+        if [ ! -f "$div" ] || [ ! -f "$pts" ]; then
+            echo "The division files are still missing in $raw. The label data was not written." >&2
+            exit 1
+        fi
+    fi
+
+    command -v swift >/dev/null || { echo "swift is needed (Xcode 27)" >&2; exit 1; }
+    STEP="write the label data (map.bin and labels.json)"
+    echo ""
+    echo "==> $STEP"
+    swift run -c release gullfire-pack labels "$CITY_DIR"
+
+    if [ "$INSTALL" -ne 1 ]; then
+        echo "Not installed (--no-install). To use it, copy map.bin and labels.json from $CITY_DIR into the installed folder."
+        exit 0
+    fi
+    STEP="copy the label data into the installed folder"
+    if [ -L "$DEST" ]; then
+        echo "NOT INSTALLED: $DEST is a symbolic link. It was left alone." >&2
+        exit 1
+    fi
+    if [ ! -d "$DEST" ]; then
+        echo "Not installed: $DEST is not there. Run Tools/build_city.sh $R_ID to install the map; the label data is in $CITY_DIR."
+        exit 0
+    fi
+    local f tmp
+    for f in map.bin labels.json; do
+        tmp="$DEST/.$f.labels.$$"
+        if ! cp "$CITY_DIR/$f" "$tmp" || ! mv "$tmp" "$DEST/$f"; then
+            rm -f "$tmp"
+            echo "NOT INSTALLED: copying $f to $DEST failed." >&2
+            exit 1
+        fi
+    done
+    echo "Copied map.bin and labels.json into $DEST."
+    exit 0
+}
+
+if [ "$LABELS" -eq 1 ]; then
+    labels_only
+fi
 
 # ---- preflight: what the map needs, what this Mac has --------------------------------------
 
@@ -277,39 +387,42 @@ command -v rsync >/dev/null || { echo "rsync is needed (it ships with macOS)" >&
 OUT_OF_CORE=0
 [ "$R_OOC" = "1" ] && OUT_OF_CORE=1
 
-run_step "1/7 Fetch the $R_FOLDER map data (network)" \
+run_step "1/8 Fetch the $R_FOLDER map data (network)" \
     uv run --with overturemaps --with numpy --with shapely Tools/fetch_city.py "$R_ID" --out "$CITIES_DIR" ${OVERTURE:+--overture-release "$OVERTURE"}
 
 if [ "$OUT_OF_CORE" -eq 1 ]; then
-    run_step "2/7 Pack the city package (out of core)" \
+    run_step "2/8 Pack the city package (out of core)" \
         env GULLFIRE_OUT_OF_CORE=1 swift run -c release gullfire-pack "$CITY_DIR"
 else
-    run_step "2/7 Pack the city package" \
+    run_step "2/8 Pack the city package" \
         swift run -c release gullfire-pack "$CITY_DIR"
 fi
 
 # Checked 2026-11-23 on the script's own output for all three wide maps: Scenic and River, flown for a whole
 # lap or more, pass the same gates as Chicago's (zero nudges, zero seconds outside, clearance above 50 m, bank 45 degrees at most).
-run_step "3/7 Write the Scenic route" \
+run_step "3/8 Write the Scenic route" \
     python3 Tools/make_routes.py "$CITY_DIR"
-run_step "4/7 Write the River route" \
+run_step "4/8 Write the River route" \
     swift run -c release gullfire-pack routes "$CITY_DIR"
 
 if [ "$OUT_OF_CORE" -eq 1 ]; then
     # Seeds 1 to 6 finish under the guard on ChicagoCity and Cook County (peak 5.6 GB, 2026-11-23).
-    run_step "5/7 Write the street routes, seeds 1 to 6 (memory guard 8 GB)" \
+    run_step "5/8 Write the street routes, seeds 1 to 6 (memory guard 8 GB)" \
         uv run --with numpy --with shapely Tools/make_street_routes.py "$CITY_DIR" --seeds 1 2 3 4 5 6 --max-gb 8
 else
-    run_step "5/7 Write the street routes, seeds 1 to 6" \
+    run_step "5/8 Write the street routes, seeds 1 to 6" \
         uv run --with numpy --with shapely Tools/make_street_routes.py "$CITY_DIR" --seeds 1 2 3 4 5 6
 fi
 
 # Steps 6 and 7 on the wide maps give the same street graph and loop marks the soaks used (2026-11-23).
-run_step "6/7 Write the street graph" \
+run_step "6/8 Write the street graph" \
     uv run --with numpy --with shapely Tools/make_street_graph.py "$CITY_DIR"
 
-run_step "7/7 Mark the streets that can start a loop" \
+run_step "7/8 Mark the streets that can start a loop" \
     swift run -c release gullfire-pack loops "$CITY_DIR"
+
+run_step "8/8 Write the label data (map.bin and labels.json)" \
+    swift run -c release gullfire-pack labels "$CITY_DIR"
 
 TOTAL_KB=$(du -sk "$CITY_DIR" | awk '{print $1}')
 RAW_KB=$(du -sk "$CITY_DIR/raw" 2>/dev/null | awk '{print $1}')

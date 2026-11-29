@@ -20,6 +20,8 @@ enum StreetLoad: Sendable {
 final class FlightRenderer: NSObject, MTKViewDelegate {
     private let model: AppModel
     private let renderer: Renderer
+    /// The key list's and route list's real sizes, for OverlayLayout (see OverlaySizer in FlightView.swift).
+    private let overlaySizer = OverlaySizer()
     private let city: CityPackage
     private let frame: LocalFrame
     private let input: FlightInput
@@ -42,6 +44,8 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     private var heightOffset: Double = 0
     /// A hand-back below the roofs in progress (nil otherwise).
     private var handBack: HandBack?
+    /// Whether the current hand-back has already asked for its obstacle pages (reset when no hand-back is in progress).
+    private var handBackPrefetched = false
     /// Endless flight (U). `endless` is the loop source; nil means endless is off. `endlessRoute` and `endlessPlan` are the
     /// loop being flown (nil until the first loop is built). `endlessPending` is the next loop, built from `endlessPlan`
     /// so it starts where the aircraft will be at the swap point. `swapTrigger` fires when the route index reaches the
@@ -89,6 +93,17 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     private var windowWorst = 0.0
     private var recentGPU: [Double] = []
     private var lastPublish = 0.0
+    /// The last times the where-you-are line and the HUD's VoiceOver text were refreshed (4 Hz).
+    private var lastWhere = 0.0
+    /// The label placement (1.4 step 4): its state, the last result, and what the last result was made for.
+    private let labelPlacer = LabelPlacer()
+    private var labelPlaced: [PlacedLabel] = []
+    private var labelLastTime: Double?
+    #if DEBUG
+    private var labelPlaceMsMax = 0.0
+    private var labelPlaceCount = 0
+    #endif
+    private var lastSpeech = 0.0
     private var lastFootprint = 0.0
     private var firstFrameMarked = false
     /// The launch hint (D6): the route list with its hint line, shown once. Waits for full screen to settle
@@ -159,6 +174,17 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         }
         // Test hook for the tiles runs: GULLFIRE_NO_CULL=1 draws every tile.
         if ProcessInfo.processInfo.environment["GULLFIRE_NO_CULL"] == "1" { renderer.culling = false }
+        #if DEBUG
+        // Capture build: GULLFIRE_MAP=whole|whole-borders|near opens the corner map at launch, so an offscreen run captures it.
+        if let name = ProcessInfo.processInfo.environment["GULLFIRE_MAP"], let mode = CornerMapMode(hookName: name) {
+            renderer.mapMode = mode
+        }
+        // Capture build: GULLFIRE_LABELS=0|1|2|3 sets the label level at launch (off, landmarks, landmarks and streets, all).
+        if let text = ProcessInfo.processInfo.environment["GULLFIRE_LABELS"], let n = Int(text),
+           let level = LabelLevel(rawValue: n) {
+            model.labelLevel = level
+        }
+        #endif
         // A draw distance for a large or dense package (DrawDistancePolicy: over 200 km² or over 1.5 M line segments).
         // GULLFIRE_DRAW_DISTANCE=metres overrides it (0 turns it off).
         let extent = city.manifest.extentM
@@ -218,7 +244,22 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             start = FlightState(east: 0, north: 0, altitude: 350, heading: 0,
                                 speed: 85 * FlightTuning.knotsToMetresPerSecond)
         }
+        #if DEBUG
+        // Capture build: GULLFIRE_START=e,n,altM,headingDeg puts the aircraft there, in manual flight with cruise off (north
+        // is 0 degrees, as the heading is elsewhere).
+        var begin = start
+        if let text = ProcessInfo.processInfo.environment["GULLFIRE_START"] {
+            let v = text.split(separator: ",").compactMap { Double($0) }
+            if v.count == 4 {
+                begin = FlightState(east: v[0], north: v[1], altitude: v[2], heading: v[3] * .pi / 180,
+                                    speed: 85 * FlightTuning.knotsToMetresPerSecond)
+                pilot = Pilot(mode: .manual)
+            }
+        }
+        simulation = Simulation(start: begin, tuning: flightTuning)
+        #else
         simulation = Simulation(start: start, tuning: flightTuning)
+        #endif
         super.init()
         startStreetLoad()
     }
@@ -251,6 +292,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         // blocks. Above the roofs this is nil and nothing changes.
         handBack = pilot.mode == .auto ? Autopilot.startHandBack(simulation.current, obstacles: city) : nil
         if handBack != nil { autopilotHint = nil }
+        if pilot.mode == .auto { prefetchNearRoofs() }
     }
 
     /// The seed for a new endless run: GULLFIRE_ENDLESS_SEED in a test run, else a random one.
@@ -286,6 +328,9 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         // Endless starts from cruise, so the hand-back can climb out of a street first.
         if pilot.mode == .manual { toggleCruise() }
         endless = flight
+        #if DEBUG
+        watchLog(String(format: "endless started at %.2f s", watchTime()))
+        #endif
         endlessGeneration += 1
         buildLoop(from: flight, after: nil)
     }
@@ -309,6 +354,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         endlessGeneration += 1
         autopilotHint = nil
         handBack = pilot.mode == .auto ? Autopilot.startHandBack(simulation.current, obstacles: city) : nil
+        prefetchNearRoofs()
     }
 
     /// Builds a loop from `flight` off the main thread, unless a build is already running. With `plan` nil it is the first
@@ -366,15 +412,83 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             handBack = pilot.mode == .auto ? HandBack(heading: simulation.current.heading) : nil
             entryPending = handBack != nil
             entryClock = nil
+            _ = nearRoofCache(for: route)
             buildNextLoop()
         } else {
             endlessPending = (route: route, plan: plan, label: made.label)
+            _ = nearRoofCache(for: route)
         }
     }
 
     /// The route the aircraft flies: the endless loop while endless is on and its first loop is ready, else the route C chose.
     private var flownRoute: Route? {
         endlessRoute ?? (routes.isEmpty ? nil : routes[routeIndex])
+    }
+
+    #if DEBUG
+    private var mapToggleCount = 0
+    /// Capture build, for the open and close check: GULLFIRE_MAP_TOGGLES=N steps the corner map N times, one step every
+    /// 20 offscreen frames, as Tab does.
+    private func debugMapToggles() {
+        guard Self.offscreenRun, let n = ProcessInfo.processInfo.environment["GULLFIRE_MAP_TOGGLES"].flatMap(Int.init),
+              mapToggleCount < n, offscreenFrames > 0, offscreenFrames % 20 == 0 else { return }
+        mapToggleCount += 1
+        stepMap()
+    }
+    #endif
+
+    /// Tab: the corner map steps off, whole, whole with borders, near, off. The simulation keeps running.
+    func stepMap() {
+        renderer.mapMode = renderer.mapMode.next
+    }
+
+    /// L: the labels step off, landmarks, landmarks and streets, all. The notice says the level. A map without a
+    /// `labels.json` has no street or area names: the notice says so, once for that map.
+    func stepLabels() {
+        model.labelLevel = model.labelLevel.next
+        let level = model.labelLevel
+        if level.showsStreets, let set = model.labelSet, !set.hasLabelFile, !model.labelNoStreetsSaid {
+            model.labelNoStreetsSaid = true
+            showNotice("LABELS: NO STREET NAMES IN THIS MAP")
+        } else {
+            showNotice(level.notice)
+        }
+    }
+
+    /// The labels for this frame (1.4 step 4): placed every frame while labels are on (about 0.1 ms on Chicago), with the
+    /// overlays of the HUD layout as obstacles and the obstacle heights of the package for the visibility test, then drawn
+    /// by the renderer. Measured on the main thread and logged in DEBUG builds.
+    private func updateLabels(camera: Camera, layout: OverlayLayout, ink: SIMD3<Float>, now: Double) {
+        let level = model.labelLevel
+        guard level != .off, let set = model.labelSet else {
+            if !renderer.labelRects.isEmpty || !renderer.labelRuns.isEmpty {
+                renderer.labelRects.removeAll(keepingCapacity: true)
+                renderer.labelRuns.removeAll(keepingCapacity: true)
+            }
+            labelLastTime = nil
+            return
+        }
+        let elapsed = labelLastTime.map { min(max(now - $0, 0), 0.1) } ?? 1.0 / 60
+        labelLastTime = now
+        let started = CACurrentMediaTime()
+        let package = city
+        labelPlacer.place(set: set, level: level, camera: camera, drawableWidth: Double(renderer.width),
+                          drawableHeight: Double(renderer.height), obstacles: layout.all, elapsed: elapsed,
+                          heightAt: { Float(package.obstacleHeight(east: $0, north: $1)) },
+                          metrics: { TextFont.metrics(pixelSize: $0) }, out: &labelPlaced)
+        LabelFrame.make(labelPlaced, ink: ink, rects: &renderer.labelRects, runs: &renderer.labelRuns)
+        #if DEBUG
+        let ms = (CACurrentMediaTime() - started) * 1000
+        labelPlaceMsMax = max(labelPlaceMsMax, ms)
+        labelPlaceCount += 1
+        if labelPlaceCount % 120 == 0 {
+            print(String(format: "gullfire-labels: placed %d labels, placement %.3f ms max over %d runs (level %d)",
+                         labelPlaced.count, labelPlaceMsMax, labelPlaceCount, level.rawValue))
+            let a = labelPlacer.stages[LabelKind.area.rawValue]
+            print("gullfire-labels: areas offered \(a.offered) in range \(a.inRange) on screen \(a.onScreen) visible \(a.visible) placed \(a.placed); eye \(camera.eye)")
+            labelPlaceMsMax = 0
+        }
+        #endif
     }
 
     /// The endless line for the HUD and the notice view. Empty when endless is off. While a picked street is being joined it
@@ -588,6 +702,9 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         endlessGeneration += 1
         buildingNext = false
         endless = made.flight
+        #if DEBUG
+        watchLog(String(format: "endless started at %.2f s", watchTime()))
+        #endif
         endlessRoute = route
         endlessPlan = plan
         endlessPending = nil
@@ -606,9 +723,38 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
 
     /// The route the aircraft flies: the endless loop while endless is on and its first loop is ready, else the route C chose.
     /// A line of text for a few seconds, in the HUD or the notice view, and announced to VoiceOver.
-    private func showNotice(_ text: String) {
+    /// Automatic names (1.4 D8): the progress line while the names build (4 times a second at most), then the result. When
+    /// the names are added the corner map takes the new roads and the labels and where-you-are index are read again.
+    private func tickNamesBuild(now: Double) {
+        guard let job = model.namesBuild else { return }
+        switch job.state {
+        case .running:
+            if now >= model.namesNoticeAt + 0.25 {
+                model.namesNoticeAt = now
+                model.notice = NamesBuild.progressText(job.fraction)
+                model.noticeUntil = .greatestFiniteMagnitude
+            }
+        case .finished:
+            model.namesBuild = nil
+            do { try renderer.reloadCornerRoads(city: city) } catch {
+                #if DEBUG
+                print("gullfire-names: the corner map did not take the new roads: \(error)")
+                #endif
+            }
+            model.startLabelSet(city)
+            model.startWhereIndex(city)
+            showNotice(NamesBuild.addedText, seconds: NamesBuild.resultSeconds)
+        case .failed:
+            model.namesBuild = nil
+            showNotice(NamesBuild.failedText, seconds: NamesBuild.resultSeconds)
+        case .cancelled:
+            model.namesBuild = nil
+        }
+    }
+
+    private func showNotice(_ text: String, seconds: Double = 4) {
         model.notice = text
-        model.noticeUntil = CACurrentMediaTime() + 4
+        model.noticeUntil = CACurrentMediaTime() + seconds
         let target: Any = window.map { $0 as Any } ?? NSApp as Any
         NSAccessibility.post(element: target, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
@@ -621,8 +767,79 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         routeIndex = (routeIndex + 1) % routes.count
         autopilotHint = nil
         heightOffset = 0
+        prefetchNearRoofs()
         showRouteList()
     }
+
+    /// The 30 m roof heights of each route flown lately (see NearRoofCache), each with the samples it was made from. Routes are
+    /// matched by their samples, not their names: every endless flight names its first loop "Endless 1".
+    private var nearRoofCaches: [(samples: [Route.Sample], cache: NearRoofCache)] = []
+
+    /// The near-roof cache for `route`. A new one starts filling on a background queue, so it is ready before a hand-back needs it.
+    private func nearRoofCache(for route: Route) -> NearRoofCache {
+        if let hit = nearRoofCaches.first(where: { $0.samples == route.samples }) { return hit.cache }
+        if nearRoofCaches.count > 8 { nearRoofCaches.removeAll() }
+        let cache = NearRoofCache(count: route.count)
+        nearRoofCaches.append((route.samples, cache))
+        let city = self.city
+        DispatchQueue.global(qos: .utility).async {
+            // The obstacle pages under the route first (advise only), so the prefill's reads find them in memory.
+            if Self.prefetchEnabled, let box = Self.box(route, margin: 1000) {
+                city.prefetchObstacles(minEast: box.minE, maxEast: box.maxE, minNorth: box.minN, maxNorth: box.maxN)
+            }
+            cache.prefill(route: route, obstacles: city)
+        }
+        return cache
+    }
+
+    /// Whether the obstacle pages are prefetched. Capture builds: GULLFIRE_NO_PREFETCH=1 turns the prefetch off (both the
+    /// route's box and the hand-back's box), for before and after in one build. Release builds always prefetch.
+    private static let prefetchEnabled: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["GULLFIRE_NO_PREFETCH"] != "1"
+        #else
+        return true
+        #endif
+    }()
+
+    /// A box in metres around the route's samples, plus `margin` on every side, and around `aircraft` too when given.
+    /// nil for an empty route.
+    private static func box(_ route: Route, margin: Double, aircraft: (east: Double, north: Double)? = nil)
+        -> (minE: Double, maxE: Double, minN: Double, maxN: Double)? {
+        var minE = Double.infinity, maxE = -Double.infinity, minN = Double.infinity, maxN = -Double.infinity
+        for sm in route.samples {
+            minE = min(minE, sm.east); maxE = max(maxE, sm.east)
+            minN = min(minN, sm.north); maxN = max(maxN, sm.north)
+        }
+        if let a = aircraft {
+            minE = min(minE, a.east); maxE = max(maxE, a.east)
+            minN = min(minN, a.north); maxN = max(maxN, a.north)
+        }
+        guard minE <= maxE, minN <= maxN else { return nil }
+        return (minE - margin, maxE + margin, minN - margin, maxN + margin)
+    }
+
+    /// Starts the near-roof cache of the route being flown, as soon as it becomes the flown route.
+    private func prefetchNearRoofs() {
+        #if DEBUG
+        if Self.noNearRoofCache { return }
+        #endif
+        if let route = flownRoute { _ = nearRoofCache(for: route) }
+    }
+
+    #if DEBUG
+    /// Capture builds: GULLFIRE_NO_NEAR_ROOF_CACHE=1 runs the hand-back without the cache (roofs nil, no prefill): the old path,
+    /// for before and after in one build.
+    private static let noNearRoofCache = ProcessInfo.processInfo.environment["GULLFIRE_NO_NEAR_ROOF_CACHE"] == "1"
+    /// The hand-back in progress: when it began, and its steps so far (count, worst step ms, total ms).
+    private var handBackTiming: (began: Double, steps: Int, worst: Double, total: Double)?
+    /// Seconds since launch, on the same base as the `gullfire-watch:` stall lines.
+    private func watchTime(_ media: Double = CACurrentMediaTime()) -> Double { media - model.timing.launchTime }
+    private func watchLog(_ text: String) {
+        print("gullfire-watch: " + text)
+        fflush(stdout)
+    }
+    #endif
 
     /// The roof cache of each route flown lately (see RoofCache): lowering reads many of them ahead of the aircraft every step.
     private var roofCaches: [String: RoofCache] = [:]
@@ -782,6 +999,8 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             debugScriptLog(t, "COMMAND \(cmd)")
             switch cmd {
             case "u": toggleEndless()
+            case "h": model.cycleHUD()          // what H does (capture runs: H steps off, flight, full)
+            case "p": model.showPerformance.toggle()   // what P does
             case "i": togglePick()
             case "pick": debugScriptPick()
             case "space": toggleCruise()
@@ -875,17 +1094,40 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             if offscreenBase == nil { offscreenBase = now }
             offscreenFrames += 1
             now = offscreenBase! + Double(offscreenFrames) / 60
+            // GULLFIRE_FRAME_DIR=<dir> with GULLFIRE_FRAME_EVERY=n writes every nth frame of an offscreen run as f<frame>.png (the video check).
+            if let dir = ProcessInfo.processInfo.environment["GULLFIRE_FRAME_DIR"],
+               let every = ProcessInfo.processInfo.environment["GULLFIRE_FRAME_EVERY"].flatMap(Int.init), every > 0,
+               offscreenFrames % every == 0 {
+                try? renderer.writePNG(to: URL(fileURLWithPath: String(format: "%@/f%05d.png", dir, offscreenFrames)))
+            }
             if let limit = ProcessInfo.processInfo.environment["GULLFIRE_SECONDS"].flatMap(Double.init),
                Double(offscreenFrames) / 60 >= limit {
                 model.writeLog(runSeconds: limit)
+                // Capture build: GULLFIRE_FRAME_PNG=<file.png> writes the last frame drawn by the offscreen run.
+                if let path = ProcessInfo.processInfo.environment["GULLFIRE_FRAME_PNG"] {
+                    try? renderer.writePNG(to: URL(fileURLWithPath: path))
+                }
+                // GULLFIRE_OVERLAY_PNG=<file.png>: the SwiftUI overlays alone, transparent, for the same frame (see OverlayCapture).
+                if let path = ProcessInfo.processInfo.environment["GULLFIRE_OVERLAY_PNG"] {
+                    OverlayCapture.write(model: model, size: CGSize(width: Double(renderer.width) / max(1, model.pixelsPerPoint),
+                                                                    height: Double(renderer.height) / max(1, model.pixelsPerPoint)),
+                                         to: path)
+                }
+                // GULLFIRE_LAYOUT_PNG=<file.png>: the key list and route list as SwiftUI renders them, composited over the frame (LayoutProbe).
+                if let path = ProcessInfo.processInfo.environment["GULLFIRE_LAYOUT_PNG"] {
+                    OverlayCapture.layoutProbe(model: model, pixelWidth: renderer.width, pixelHeight: renderer.height,
+                                               framePath: ProcessInfo.processInfo.environment["GULLFIRE_FRAME_PNG"], to: path)
+                }
                 NSApplication.shared.terminate(nil)
             }
         }
         #endif
         model.timing.recordFrame(at: now)
+        tickNamesBuild(now: now)
         if model.notice != nil, now >= model.noticeUntil { model.notice = nil }
         #if DEBUG
         debugScriptTick(now: now)
+        debugMapToggles()
         #endif
 
         // Fixed-step simulation, fed by the pilot's input for this frame.
@@ -896,11 +1138,55 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             // Each fixed step: the autopilot sees the state it is flying from, and the pilot blends.
             pilot.advance(dt: stepDt)
             guard let route = flownRoute else { return manual }
+            if handBack == nil || pilot.mode != .auto { handBackPrefetched = false }
             // A hand-back in progress replaces the pilot's input: the autopilot climbs out of the street first.
-            if handBack != nil, pilot.mode == .auto,
-               let r = Autopilot.handBackControl(for: s, route: route, obstacles: city, state: &handBack, tuning: tuning) {
-                autopilotHint = r.index
-                return r.control
+            if handBack != nil, pilot.mode == .auto {
+                #if DEBUG
+                let stepStart = CACurrentMediaTime()
+                if handBackTiming == nil {
+                    handBackTiming = (began: stepStart, steps: 0, worst: 0, total: 0)
+                    watchLog(String(format: "hand-back began at %.2f s", watchTime(stepStart)))
+                    // Before this hand-back's own prefetch, so it shows what the route's prefetch left in memory.
+                    let pct = Self.box(route, margin: 1000).flatMap {
+                        city.obstacleResidency(minEast: $0.minE, maxEast: $0.maxE, minNorth: $0.minN, maxNorth: $0.maxN)
+                    }
+                    watchLog(pct.map { String(format: "obstacle pages resident %.1f%% (route box)", $0 * 100) }
+                             ?? "obstacle pages resident n/a (route box)")
+                }
+                let roofs: NearRoofCache? = Self.noNearRoofCache ? nil : nearRoofCache(for: route)
+                #else
+                let roofs = nearRoofCache(for: route)
+                #endif
+                // Once per hand-back, on the background queue: the pages under the route and the aircraft.
+                if !handBackPrefetched {
+                    handBackPrefetched = true
+                    if Self.prefetchEnabled, let box = Self.box(route, margin: 1000, aircraft: (s.east, s.north)) {
+                        let city = self.city
+                        DispatchQueue.global(qos: .utility).async {
+                            city.prefetchObstacles(minEast: box.minE, maxEast: box.maxE, minNorth: box.minN, maxNorth: box.maxN)
+                        }
+                    }
+                }
+                let result = Autopilot.handBackControl(for: s, route: route, obstacles: city, state: &handBack, tuning: tuning, roofs: roofs)
+                #if DEBUG
+                if var timing = handBackTiming {
+                    let ms = (CACurrentMediaTime() - stepStart) * 1000
+                    timing.steps += 1
+                    timing.worst = max(timing.worst, ms)
+                    timing.total += ms
+                    if result == nil {
+                        watchLog(String(format: "hand-back ended at %.2f s, %d steps, worst step %.2f ms, total %.1f ms",
+                                        watchTime(), timing.steps, timing.worst, timing.total))
+                        handBackTiming = nil
+                    } else {
+                        handBackTiming = timing
+                    }
+                }
+                #endif
+                if let r = result {
+                    autopilotHint = r.index
+                    return r.control
+                }
             }
             // The hand-back onto a street loop has ended: fly high for the next minute and settle onto the route.
             if entryPending { entryPending = false; entryClock = 0 }
@@ -941,7 +1227,34 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         let camera = chase.update(state, dt: dt, reduceMotion: reduceMotion)
         lastCamera = camera
         renderer.aircraft = showsAircraft ? AircraftPose(state) : nil
+        if renderer.mapMode.isOn {
+            renderer.mapRoute = flownRoute
+            renderer.mapAircraft = AircraftPose(state)
+        }
         updatePickOverlays(aircraft: SIMD2(state.east, state.north))
+
+        // The HUD for this frame (1.4 step 3): its text and rects go to the renderer, and where the overlays sit to the
+        // model, which places the SwiftUI key list and route list by it. Pixels; the points come from the backing scale.
+        let ppp = Double(renderer.width) / max(1, Double(view.bounds.width))
+        if model.pixelsPerPoint != ppp { model.pixelsPerPoint = ppp }
+        // The SwiftUI views' real sizes (points, measured in OverlaySizer when their content changes), in pixels.
+        var keySize: CGSize?
+        if model.showKeys {
+            keySize = overlaySizer.keyList(model).scaled(by: ppp)
+        }
+        var routeSize: CGSize?
+        // The list fades on the wall clock (RouteListView reads CACurrentMediaTime), so the layout asks the same clock.
+        if let list = model.routeList, list.opacity(at: CACurrentMediaTime(), reduceMotion: reduceMotion) > 0 {
+            routeSize = overlaySizer.routeList(list, line: model.palette.line, pixelsPerPoint: ppp).scaled(by: ppp)
+        }
+        let hudFrame = HUDFrameBuilder.make(state: model.hudState, level: model.hudLevel,
+                                            drawable: CGSize(width: renderer.width, height: renderer.height),
+                                            pixelsPerPoint: ppp, ink: model.palette.line, keySize: keySize,
+                                            routeSize: routeSize, mapOn: renderer.mapMode.isOn)
+        renderer.hudRects = hudFrame.rects
+        renderer.hudRuns = hudFrame.runs
+        if model.overlayLayout != hudFrame.layout { model.overlayLayout = hudFrame.layout }
+        updateLabels(camera: camera, layout: hudFrame.layout, ink: model.palette.line, now: now)
 
         var gpu = 0.0
         do {
@@ -989,6 +1302,17 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             perf.resolution = "\(renderer.width)x\(renderer.height)"
             model.perf = perf
 
+            if let index = model.whereIndex, now - lastWhere >= 0.25 {
+                lastWhere = now
+                let line = index.line(at: SIMD2(state.east, state.north))
+                if line != model.whereLine {
+                    model.whereLine = line
+                    #if DEBUG
+                    print(String(format: "gullfire-where: at e %.0f n %.0f, %@ (%@)", state.east, state.north,
+                                 line ?? "no line", index.diagnose(at: SIMD2(state.east, state.north))))
+                    #endif
+                }
+            }
             let geo = frame.coordinates(east: state.east, north: state.north)
             model.hud = HUDReadout(mode: modeLine(),
                                    altitudeFt: state.altitude * 3.280_84,
@@ -1001,6 +1325,14 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
                                    heightOffsetM: heightOffset,
                                    heightTargetFt: pilot.mode == .manual ? manualAltTarget.map { $0 * 3.28084 } : nil,
                                    endless: endlessLine(aircraft: SIMD2(state.east, state.north)))
+            if now - lastSpeech >= 0.25 {
+                // VoiceOver: the top-left lines and the strip, as one label, at most 4 times a second.
+                lastSpeech = now
+                let level = model.hudLevel
+                var speech = HUDText.topLines(model.hudState, level: level).map(\.text)
+                if level != .off { speech += HUDText.stripFields(model.hudState) + [HUDText.positionField(model.hudState)] }
+                model.hudSpeech = speech.joined(separator: ", ")
+            }
             windowStart = now
             windowFrames = 0
             windowWorst = 0
@@ -1063,6 +1395,8 @@ struct MetalView: NSViewRepresentable {
                 case "t": model.flight?.stepHeight(10)
                 case "v": model.flight?.stepHeight(-10)
                 case "space": model.flight?.toggleCruise()
+                case "tab": model.flight?.stepMap()
+                case "l": model.flight?.stepLabels()
                 case "n": model.nextTrack()
                 case "m": model.toggleMusic()
                 case ",": model.togglePause()

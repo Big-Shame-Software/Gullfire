@@ -28,6 +28,17 @@ public struct ObstacleGrid: Sendable {
         return r * cols + c
     }
 
+    /// The inclusive run of cell indices along one axis that [lo, hi] touches, clipped to `0..<count`; nil when none of it
+    /// is inside the grid, or when the span is empty (lo > hi) or not finite.
+    public static func cellRange(lo: Double, hi: Double, origin: Double, cellSize: Double, count: Int) -> ClosedRange<Int>? {
+        guard lo.isFinite, hi.isFinite, origin.isFinite, cellSize > 0, count > 0, lo <= hi else { return nil }
+        let first = ((lo - origin) / cellSize).rounded(.down)
+        let last = ((hi - origin) / cellSize).rounded(.down)
+        guard last >= 0, first <= Double(count - 1) else { return nil }
+        let a = Int(max(0, first)), b = Int(min(Double(count - 1), last))
+        return a <= b ? a...b : nil
+    }
+
     /// Raises every cell whose centre is inside `ring` to at least `top`.
     public mutating func stamp(ring: [SIMD2<Double>], top: Float) {
         guard ring.count >= 3 else { return }

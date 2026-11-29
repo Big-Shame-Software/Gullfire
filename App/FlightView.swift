@@ -1,5 +1,45 @@
 import AppKit
+import GullfireKit
 import SwiftUI
+
+/// The SwiftUI overlays' real sizes (1.4 layout fix), in points. Each view's fitting size is measured in a hosting view that
+/// is never shown, and measured again only when what it draws changes: the key list's groups, glider row, MANUAL ONLY state
+/// and the window's scale; the route list's rows and the window's scale. The sizes go to OverlayLayout, in pixels.
+@MainActor
+final class OverlaySizer {
+    private var keyKey = ""
+    private var keyPoints = CGSize.zero
+    private var routeKey = ""
+    private var routePoints = CGSize.zero
+
+    /// The key list's natural size in points.
+    func keyList(_ model: AppModel) -> CGSize {
+        let key = "\(model.hasGlider)|\(model.catalog.count >= 2)|\(model.hud.cruising)|\(model.pixelsPerPoint)"
+        if key != keyKey {
+            keyKey = key
+            keyPoints = NSHostingView(rootView: KeyLegendView(model: model)).fittingSize
+        }
+        return keyPoints
+    }
+
+    /// The route list's natural size in points, for its rows as drawn now.
+    func routeList(_ list: RouteList, line: SIMD3<Float>, pixelsPerPoint: Double) -> CGSize {
+        let rows = [list.header] + list.items.indices.map { list.row(at: $0) } + [RouteList.hintLine]
+        let key = rows.joined(separator: "\n") + "|\(pixelsPerPoint)"
+        if key != routeKey {
+            routeKey = key
+            routePoints = NSHostingView(rootView: RouteListCard(list: list, line: line)).fittingSize
+        }
+        return routePoints
+    }
+}
+
+extension CGSize {
+    /// The size times a factor (points to pixels).
+    func scaled(by factor: Double) -> CGSize {
+        CGSize(width: width * factor, height: height * factor)
+    }
+}
 
 /// The window's content: the flight view, with the HUD over it. The keys are handled by the Metal
 /// view, which is the window's first responder (see FlightInput.swift).
@@ -10,16 +50,17 @@ struct FlightView: View {
         ZStack(alignment: .topLeading) {
             Color.black
             MetalView(model: model)
-            if model.showHUD {
-                HUDView(model: model)
-            } else if model.mouseFlight || model.pickMode || model.notice != nil || !model.hud.endless.isEmpty {
-                ModeNoticeView(model: model)
-            }
-            if model.showKeys {
+            // The HUD's text is Metal; this element carries it for VoiceOver.
+            HUDAccessibility(model: model)
+            // The key list sits bottom left and the route list above the strip, both where OverlayLayout put them (pixels,
+            // converted to points by the backing scale). Until the first frame has laid them out, nothing is shown.
+            if model.showKeys, let keys = model.overlayLayout?.keys {
+                let ppp = model.pixelsPerPoint
                 KeyLegendView(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .frame(width: keys.width / ppp, height: keys.height / ppp, alignment: .topLeading)
+                    .offset(x: keys.minX / ppp, y: keys.minY / ppp)
             }
-            // Last, so the route list draws over the rest, at the bottom centre. It shows on its own after C, whatever H is set to.
+            // Last, so the route list draws over the rest. It shows on its own after C, whatever H is set to.
             RouteListView(model: model)
         }
         .ignoresSafeArea()

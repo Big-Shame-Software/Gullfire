@@ -10,48 +10,53 @@ struct RouteListView: View {
     let model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The key legend's width (its text, padding and a gap), points.
-    private let legendWidth: CGFloat = 300
-    /// Narrower than this, a centred list would run into the key legend, so it moves left of the legend (K on).
-    /// Two legend widths plus the list's own width and a margin.
-    private let narrowWidth: CGFloat = 860
+    var body: some View {
+        // Redraws at 30 Hz only while the list is on screen; the timing lives in RouteList.
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+            if let list = model.routeList, let rect = model.overlayLayout?.route {
+                let opacity = list.opacity(at: CACurrentMediaTime(), reduceMotion: reduceMotion)
+                if opacity > 0 {
+                    let ppp = model.pixelsPerPoint
+                    // Clipped to its rect: OverlayLayout gives it less height when the window is short.
+                    RouteListCard(list: list, line: model.palette.line)
+                        .opacity(opacity)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(list.announcement)
+                        .frame(width: rect.width / ppp, height: rect.height / ppp, alignment: .topLeading)
+                        .clipped()
+                        .offset(x: rect.minX / ppp, y: rect.minY / ppp)
+                }
+            }
+        }
+    }
+}
+
+/// The route list's box: its rows, the hint line and the frame. RouteListView places it; OverlaySizer measures it at its
+/// natural size, so the layout gives it the room it needs.
+struct RouteListCard: View {
+    let list: RouteList
+    let line: SIMD3<Float>
 
     private func color(_ c: SIMD3<Float>) -> Color {
         Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            // Redraws at 30 Hz only while the list is on screen; the timing lives in RouteList.
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-                if let list = model.routeList {
-                    let opacity = list.opacity(at: CACurrentMediaTime(), reduceMotion: reduceMotion)
-                    if opacity > 0 {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(list.header)
-                            ForEach(list.items.indices, id: \.self) { index in
-                                Text(list.row(at: index))
-                                    .opacity(index == list.current ? 1 : 0.7)
-                            }
-                            // D4, D5: the hint is on every showing, so the list always says how the route changes.
-                            Text(RouteList.hintLine)
-                                .padding(.top, 8)
-                        }
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(color(model.palette.line))
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 14)
-                        .background(color(model.palette.line * 0.2), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(color(model.palette.line), lineWidth: 2))
-                        .opacity(opacity)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(list.announcement)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.trailing, model.showKeys && proxy.size.width < narrowWidth ? legendWidth : 0)
-                        .padding(.bottom, 24)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(list.header)
+            ForEach(list.items.indices, id: \.self) { index in
+                Text(list.row(at: index))
+                    .opacity(index == list.current ? 1 : 0.7)
             }
+            // D4, D5: the hint is on every showing, so the list always says how the route changes.
+            Text(RouteList.hintLine)
+                .padding(.top, 8)
         }
+        .font(.system(.body, design: .monospaced))
+        .foregroundStyle(color(line))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(color(line * 0.2), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(color(line), lineWidth: 2))
     }
 }

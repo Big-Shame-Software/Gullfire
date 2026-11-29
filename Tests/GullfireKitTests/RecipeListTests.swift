@@ -120,6 +120,33 @@ struct RecipeListTests {
         #expect(!result.recipes.contains { $0.id == "cookcounty" })
     }
 
+    @Test func excludedWordMatchesAsAWholeWordRegardlessOfCase() {
+        let words = ["Trump"]
+        #expect(RecipeList.isExcluded("Trump International Hotel & Tower Chicago", words: words))
+        #expect(RecipeList.isExcluded("TRUMP TOWER", words: words))
+        #expect(RecipeList.isExcluded("Trump's", words: words))
+        #expect(!RecipeList.isExcluded("Trumpet Avenue", words: words))
+        #expect(!RecipeList.isExcluded("Trumbull Park Homes", words: words))
+        #expect(!RecipeList.isExcluded("Willis Tower", words: words))
+    }
+
+    @Test func emptyWordsNeverMatch() {
+        #expect(!RecipeList.isExcluded("Willis Tower", words: []))
+        #expect(!RecipeList.isExcluded("Willis Tower", words: [""]))
+    }
+
+    @Test func shippedFileExcludesTrump() throws {
+        let list = try RecipeList.load(Self.recipesURL)
+        #expect(list.excludedNames?.contains("Trump") == true)
+    }
+
+    @Test func recipesWithoutExcludedNamesDecodeAsNil() throws {
+        let json = Data(#"{"format": 1, "recipes": []}"#.utf8)
+        let list = try JSONDecoder().decode(RecipeList.self, from: json)
+        #expect(list.excludedNames == nil)
+        #expect(list.recipes.isEmpty)
+    }
+
     @Test func commandNamesTheScriptAndId() throws {
         let list = try RecipeList.load(Self.recipesURL)
         let chicago = try #require(list.recipes.first { $0.id == "chicago" })

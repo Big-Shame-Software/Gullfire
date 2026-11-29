@@ -209,3 +209,170 @@ struct HandBackGlideTests {
         #expect(hb == nil)
     }
 }
+
+/// The near-roof cache (`NearRoofCache`, the 30 m roof of each route sample) changes no answer. Real packages: Chicago and
+/// CookCounty, where built. The route is the first endless loop of each (seed 1). Skips a package that is not built.
+@Suite("Hand-back near-roof cache")
+struct NearRoofCacheTests {
+    static let packages: [URL] = ["Chicago", "CookCounty"]
+        .map { PackageTests.root.appendingPathComponent("Cities/\($0)", isDirectory: true) }
+        .filter { dir in
+            ["manifest.json", "streets.json", "obstacles.bin"].allSatisfy {
+                FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path)
+            }
+        }
+
+    static func firstLoop(_ city: CityPackage) -> Route? {
+        guard var flight = EndlessFlight(city: city, seed: 1) else { return nil }
+        return flight.nextLoop()?.route
+    }
+
+    @Test func elevatedAimIsTheSameWithAPrefilledOrLazyCache() throws {
+        for dir in Self.packages {
+            let city = try CityPackage.open(directory: dir)
+            let route = try #require(Self.firstLoop(city), "\(dir.lastPathComponent) has no endless loop")
+            let n = route.count
+            let filled = NearRoofCache(count: n)
+            filled.prefill(route: route, obstacles: city)
+            let lazy = NearRoofCache(count: n)
+            for k0 in [0, n / 5, 2 * n / 5, 3 * n / 5, 4 * n / 5] {
+                let sm = route.samples[k0]
+                for lift in [-25.0, 0, 40] {
+                    let s = FlightState(east: sm.east, north: sm.north, altitude: sm.altitude + lift,
+                                        heading: atan2(sm.tangentEast, sm.tangentNorth), speed: 40)
+                    for glide in [false, true] {
+                        let plain = Autopilot.elevatedAim(from: k0, offset: 0, stride: 1, count: n, s: s, route: route,
+                                                          obstacles: city, glide: glide)
+                        let prefilled = Autopilot.elevatedAim(from: k0, offset: 0, stride: 1, count: n, s: s, route: route,
+                                                              obstacles: city, glide: glide, roofs: filled)
+                        let cold = Autopilot.elevatedAim(from: k0, offset: 0, stride: 1, count: n, s: s, route: route,
+                                                         obstacles: city, glide: glide, roofs: lazy)
+                        #expect(prefilled == plain, "\(dir.lastPathComponent) start \(k0) lift \(lift) glide \(glide): prefilled cache gave \(String(describing: prefilled)), plain \(String(describing: plain))")
+                        #expect(cold == plain, "\(dir.lastPathComponent) start \(k0) lift \(lift) glide \(glide): lazy cache gave \(String(describing: cold)), plain \(String(describing: plain))")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A hand-back flown step by step, with and without the cache, from starts in a street: every control, index and
+    /// end of hand-back is the same at every step.
+    @Test func aHandBackFlownStepByStepIsTheSameWithTheCache() throws {
+        let t = FlightTuning()
+        let maxSteps = 4000
+        for dir in Self.packages {
+            let city = try CityPackage.open(directory: dir)
+            let route = try #require(Self.firstLoop(city), "\(dir.lastPathComponent) has no endless loop")
+            let n = route.count
+            let cache = NearRoofCache(count: n)
+            cache.prefill(route: route, obstacles: city)
+            for k0 in [n / 7, n / 2] {
+                let sm = route.samples[k0]
+                let heading = atan2(sm.tangentEast, sm.tangentNorth)
+                var plain = FlightState(east: sm.east, north: sm.north, altitude: sm.altitude - 20, heading: heading, speed: 40)
+                var cached = plain
+                var hbPlain: HandBack? = HandBack(heading: heading)
+                var hbCached: HandBack? = HandBack(heading: heading)
+                var steps = 0
+                while steps < maxSteps {
+                    let a = Autopilot.handBackControl(for: plain, route: route, obstacles: city, state: &hbPlain, tuning: t)
+                    let b = Autopilot.handBackControl(for: cached, route: route, obstacles: city, state: &hbCached, tuning: t, roofs: cache)
+                    let same = a?.control == b?.control && a?.index == b?.index && (hbPlain == nil) == (hbCached == nil)
+                    #expect(same, "\(dir.lastPathComponent) start \(k0), step \(steps): the cached hand-back differs from the plain one")
+                    if !same { break }
+                    guard let ca = a, let cb = b else { break }
+                    plain = step(plain, ca.control, dt: t.fixedStep, tuning: t)
+                    cached = step(cached, cb.control, dt: t.fixedStep, tuning: t)
+                    steps += 1
+                }
+                #expect(steps > 0)
+                #expect(plain == cached)
+                // Some starts stay in the transit for the whole window (the plain autopilot does too); that is recorded, not judged here.
+                let end = hbPlain == nil ? "finished" : "still in \(String(describing: hbPlain?.phase))"
+                print("HANDBACK CACHE: \(dir.lastPathComponent) start \(k0): \(steps) steps compared, \(end)")
+            }
+        }
+    }
+}
+
+/// Timing of the Cook hand-back (the 1.4 main-thread hitch). Off unless GULLFIRE_HANDBACK_TIMING=1; prints lines beginning
+/// "HANDBACK TIMING". Times are in the test build's configuration (debug, unless run with -c release).
+@Suite("Hand-back timing on CookCounty", .enabled(if: ProcessInfo.processInfo.environment["GULLFIRE_HANDBACK_TIMING"] == "1"
+    && FileManager.default.fileExists(atPath: PackageTests.root.appendingPathComponent("Cities/CookCounty/obstacles.bin").path)))
+struct HandBackTimingTests {
+    static func ms(_ body: () -> Void) -> Double {
+        let d = ContinuousClock().measure(body)
+        return Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+    }
+
+    @Test func timeTheCookHandBack() throws {
+        let dir = PackageTests.root.appendingPathComponent("Cities/CookCounty", isDirectory: true)
+        let city = try CityPackage.open(directory: dir)
+        let route = try #require(NearRoofCacheTests.firstLoop(city))
+        let n = route.count
+        let t = FlightTuning()
+        let sm = route.samples[0]
+        let heading = atan2(sm.tangentEast, sm.tangentNorth)
+        let start = FlightState(east: sm.east, north: sm.north, altitude: sm.altitude - 20, heading: heading, speed: 40)
+        print("HANDBACK TIMING: Cook first loop \(n) samples (\(Int(route.length)) m)")
+
+        // The climb's own scan, once per step: the local band at the widest turn.
+        let localMs = Self.ms { for _ in 0..<20 { _ = Autopilot.localNeed(start, headingError: .pi, obstacles: city, tuning: t) } } / 20
+        print("HANDBACK TIMING: localNeed (radius 376 m), per call \(String(format: "%.2f", localMs)) ms")
+
+        // elevatedAim, the transit change: the walk from sample 0 with no cache, 3 runs, best of.
+        let plainMs = (0..<3).map { _ in Self.ms { _ = Autopilot.elevatedAim(from: 0, offset: 0, stride: 1, count: n, s: start, route: route, obstacles: city, glide: true) } }.min() ?? 0
+        print("HANDBACK TIMING: elevatedAim without cache (glide on, best of 3) \(String(format: "%.1f", plainMs)) ms")
+
+        // The cache: prefill time, then the same walk with it.
+        let cache = NearRoofCache(count: n)
+        let prefillMs = Self.ms { cache.prefill(route: route, obstacles: city) }
+        print("HANDBACK TIMING: prefill of \(n) samples \(String(format: "%.1f", prefillMs)) ms")
+        let cachedMs = (0..<3).map { _ in Self.ms { _ = Autopilot.elevatedAim(from: 0, offset: 0, stride: 1, count: n, s: start, route: route, obstacles: city, glide: true, roofs: cache) } }.min() ?? 0
+        print("HANDBACK TIMING: elevatedAim with prefilled cache (glide on, best of 3) \(String(format: "%.2f", cachedMs)) ms")
+
+        // The whole hand-back, step by step, each step timed.
+        func flyTimed(_ roofs: NearRoofCache?) -> (total: Double, worst: Double, steps: Int) {
+            var s = start
+            var hb: HandBack? = HandBack(heading: heading)
+            var total = 0.0, worst = 0.0, steps = 0
+            while steps < 4000 {
+                var out: (control: ControlInput, index: Int)?
+                let dt = Self.ms { out = Autopilot.handBackControl(for: s, route: route, obstacles: city, state: &hb, tuning: t, roofs: roofs) }
+                total += dt
+                worst = max(worst, dt)
+                guard let r = out else { break }
+                s = step(s, r.control, dt: t.fixedStep, tuning: t)
+                steps += 1
+            }
+            return (total, worst, steps)
+        }
+        let plainRun = flyTimed(nil)
+        let cachedRun = flyTimed(cache)
+        print("HANDBACK TIMING: whole hand-back without cache \(String(format: "%.0f", plainRun.total)) ms over \(plainRun.steps) steps, worst step \(String(format: "%.1f", plainRun.worst)) ms")
+        print("HANDBACK TIMING: whole hand-back with prefilled cache \(String(format: "%.0f", cachedRun.total)) ms over \(cachedRun.steps) steps, worst step \(String(format: "%.1f", cachedRun.worst)) ms")
+
+        // Across the loop: an aircraft in a street at 12 points, the worst elevatedAim walk (glide off, the longer pass) and
+        // the worst single hand-back step, with no cache.
+        var worstWalk = (ms: 0.0, k: 0), worstStep = (ms: 0.0, k: 0)
+        for j in 0..<12 {
+            let k = j * n / 12
+            let p = route.samples[k]
+            let here = FlightState(east: p.east, north: p.north, altitude: p.altitude - 20,
+                                   heading: atan2(p.tangentEast, p.tangentNorth), speed: 40)
+            let walk = Self.ms { _ = Autopilot.elevatedAim(from: k, offset: 0, stride: 1, count: n, s: here, route: route, obstacles: city, glide: false) }
+            if walk > worstWalk.ms { worstWalk = (walk, k) }
+            var hb: HandBack? = HandBack(heading: here.heading)
+            var s = here
+            for _ in 0..<4000 {
+                var out: (control: ControlInput, index: Int)?
+                let dt = Self.ms { out = Autopilot.handBackControl(for: s, route: route, obstacles: city, state: &hb, tuning: t) }
+                worstStep = dt > worstStep.ms ? (dt, k) : worstStep
+                guard let r = out else { break }
+                s = step(s, r.control, dt: t.fixedStep, tuning: t)
+            }
+        }
+        print("HANDBACK TIMING: worst elevatedAim walk across 12 street starts (glide off, no cache) \(String(format: "%.1f", worstWalk.ms)) ms at sample \(worstWalk.k)")
+        print("HANDBACK TIMING: worst single hand-back step across 12 street starts (no cache) \(String(format: "%.1f", worstStep.ms)) ms at sample \(worstStep.k)")
+    }
+}

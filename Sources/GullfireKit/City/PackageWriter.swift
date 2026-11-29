@@ -42,7 +42,7 @@ public enum PackageWriter {
     /// Reads `<cityDirectory>/raw` and writes solids.bin, lines.bin, obstacles.bin,
     /// landmarks.json and manifest.json into `cityDirectory`.
     @discardableResult
-    public static func write(cityDirectory: URL, outOfCore: Bool = false) throws -> Manifest {
+    public static func write(cityDirectory: URL, outOfCore: Bool = false, excludedNames: [String] = []) throws -> Manifest {
         let raw = cityDirectory.appendingPathComponent("raw", isDirectory: true)
         let src = try JSONDecoder().decode(SourceFile.self,
                                            from: Data(contentsOf: raw.appendingPathComponent("source.json")))
@@ -121,8 +121,11 @@ public enum PackageWriter {
                 let minP = outer.reduce(outer[0]) { SIMD2(min($0.x, $1.x), min($0.y, $1.y)) }
                 let maxP = outer.reduce(outer[0]) { SIMD2(max($0.x, $1.x), max($0.y, $1.y)) }
                 let centre = (minP + maxP) / 2
-                landmarks.append(Landmark(name: name, east: centre.x, north: centre.y,
-                                          heightM: (top * 10).rounded() / 10))
+                // An excluded name is dropped here; the building's geometry above is kept either way.
+                if !RecipeList.isExcluded(name, words: excludedNames) {
+                    landmarks.append(Landmark(name: name, east: centre.x, north: centre.y,
+                                              heightM: (top * 10).rounded() / 10))
+                }
             }
         }
 

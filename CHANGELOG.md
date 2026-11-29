@@ -2,6 +2,40 @@
 
 All notable changes to Gullfire are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Gullfire uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-11-29
+
+### Added
+
+- A corner map on Tab. It steps Off, the whole map, the whole map with suburb borders, the 5 km around the aircraft, then Off. It shows the roads, the water, the route being flown and the aircraft. Tab does nothing with ⌘, ⌃ or ⌥. Clicking the map to fly somewhere is not in this release.
+- Suburb borders: dotted lines on a black casing, drawn on the whole-map-with-borders step and on the near map. The near map names the places either side of a border. A border is drawn only where two places meet; none runs along the lake or the map's edge.
+- A where-you-are line on the HUD: `NEAR <STREET>`, then ` / <LANDMARK>` when one is within 400 m, then ` / IN <PLACE>` when the aircraft is in a suburb or town that is not the map's home city. With no street within 150 m it reads `IN <PLACE>`.
+- Names in the 3D view on L: Off, landmarks, landmarks and streets, then landmarks, streets and areas (neighbourhood names). A name is hidden whole when a building is in front of it. The kinds differ by box, plate, spacing and size, never by colour. Names on the exclusion list in `Resources/Recipes/recipes.json` are never drawn.
+- Two optional files in a map's folder: `map.bin` (the roads, by class) and `labels.json` (names, places and borders). `Tools/build_city.sh` writes them as a new step 8 of 8.
+- `Tools/build_city.sh <id> --labels` adds them to a map you already built, from its kept `raw` folder. If the `division_area` or `division` layer is missing it asks once, then downloads only what is missing (about 28 MB for Cook County, less for the smaller maps). `Tools/fetch_city.py` downloads both layers on a normal build, and `--division-only` downloads just them.
+- A map built with 1.3 that still has its `raw` folder gets street and landmark names in the background when it opens, with no download. The HUD shows ADDING NAMES and a percentage. Settings ▸ Maps shows the `--labels` command for a map with no names and no `raw` folder.
+
+### Changed
+
+- The HUD is drawn by the app's own renderer. The mode and the where-you-are line are at the top left; altitude, height, speed, heading and position are in one strip along the bottom; the key list is at the bottom left instead of the bottom right. The route list sits centred above the strip and moves up when the key list or the corner map is in its way. H still steps off, flight information, then flight information with the performance lines.
+- Lines are drawn in a way that lowers the graphics driver's memory. In the same one-hour flight over ChicagoCity, run offscreen, the peak went from 922 MB to 758 MB. The picture is the same: nine test stills matched pixel for pixel.
+- The hand-back that follows the start of endless flight reads roof heights from a cache filled in the background, and the obstacle file along the route is read ahead.
+- `build_chicago.sh` and `build_city.sh` now run eight numbered steps, then install.
+
+### Fixed
+
+- Nothing we can prove. The stall at the start of endless flight may be fixed; see Known issues.
+
+### Known issues
+
+- VoiceOver was not reworked in 1.4. The HUD is still one combined VoiceOver element, with the where-you-are line in it. The corner map and the names in the 3D view are not read.
+- With the corner map on, each start can hitch for 300 to 700 ms in the first two seconds. 1.3 builds do the same. We have not found the cause.
+- The stall at the start of endless flight (see 1.3.0) did not come back in our later runs after the roof-height cache. That does not prove it is fixed.
+- Suburb borders: a border can stop up to about 20 m short at each end. Where three places meet, up to 40 m of one border can be missing. A place deep inside the near map's window has no border there, so it gets no name. A name the aircraft flies over stays hidden until the near map recentres.
+- Neighbourhood names come from Overture and have gaps. Gage Park, Humboldt Park, Logan Square and New City are not in the data and stay unnamed until an Overture release has them. On Cook County the neighbourhood names are Chicago's, so the suburbs get none.
+- A map built with 1.3 has no suburbs, borders or neighbourhood names until you run `Tools/build_city.sh <id> --labels`. The install leaves `raw` out, so a normal install has no `raw` folder and gets no names by itself.
+- The 1.3 figures for build time, download size and windowed memory in the README have not been re-measured for 1.4.
+- Still true from 1.3: only one Mac, with 48 GB and 14 cores, has built and flown these maps; building ChicagoCity or Cook County takes tens of minutes and several gigabytes of memory; Scenic and River roll fast where they turn round on the bigger maps; on Cook County a street picked 50 km away is not reached in 15 minutes.
+
 ## [1.3.0] - 2026-11-25
 
 ### Added

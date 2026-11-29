@@ -1,7 +1,7 @@
 import Foundation
 import GullfireKit
 
-// usage: gullfire-pack <city-directory>
+// usage: gullfire-pack <city-directory> | labels <city-directory> | routes ... | loops ...
 // Reads <city-directory>/raw and writes the city package beside it.
 
 func fail(_ message: String, status: Int32) -> Never {
@@ -10,7 +10,7 @@ func fail(_ message: String, status: Int32) -> Never {
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count == 2 || arguments.count == 3 else { fail("usage: gullfire-pack <city-directory> | gullfire-pack routes <city-directory> | gullfire-pack loops <city-directory>", status: 2) }
+guard arguments.count == 2 || arguments.count == 3 else { fail("usage: gullfire-pack <city-directory> | gullfire-pack labels <city-directory> | gullfire-pack routes <city-directory> | gullfire-pack loops <city-directory>", status: 2) }
 
 if arguments[1] == "routes" {
     // The River loop and its altitude profile. Reads the chains and the obstacle grid.
@@ -91,8 +91,47 @@ if arguments[1] == "loops" {
 }
 let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
 
+// The excluded name words come from the shipped recipe list, so packing never runs without the filter.
+let recipesURL = ProcessInfo.processInfo.environment["GULLFIRE_RECIPES"].map { URL(fileURLWithPath: $0) }
+    ?? URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Resources/Recipes/recipes.json")
+let excludedNames: [String]
 do {
-    let m = try PackageWriter.write(cityDirectory: directory, outOfCore: ProcessInfo.processInfo.environment["GULLFIRE_OUT_OF_CORE"] == "1")
+    excludedNames = try RecipeList.load(recipesURL).excludedNames ?? []
+} catch {
+    fail("gullfire-pack: cannot read the excluded names from \(recipesURL.path): \(error)", status: 1)
+}
+
+if arguments[1] == "labels" {
+    // The label data for a built package: map.bin (roads by level and tier) and labels.json (street, landmark and
+    // area names), from the kept raw data only. Adds two files; manifest.json is not changed.
+    guard arguments.count == 3 else { fail("usage: gullfire-pack labels <city-directory>", status: 2) }
+    let city = URL(fileURLWithPath: arguments[2], isDirectory: true)
+    let started = Date()
+    do {
+        let r = try LabelBuilder.build(cityDirectory: city, excludedNames: excludedNames, progress: { _ in })
+        let seconds = Date().timeIntervalSince(started)
+        print("map.bin: \(r.mapBytes) bytes, \(r.roadFeatures) road features")
+        for (level, counts) in r.segments.enumerated() {
+            let tolerance = MapRoads.levelTolerancesM[level]
+            let perTier = counts.map(String.init).joined(separator: " / ")
+            print("  level \(Int(tolerance)) m: tiers 0 / 1 / 2 segments \(perTier), total \(counts.reduce(0, +))")
+        }
+        print("labels.json: \(r.labelsBytes) bytes")
+        print("  streets \(r.streetRecords) (tier 0 / 1 / 2: \(r.streetRecordsByTier.map(String.init).joined(separator: " / "))), excluded names \(r.excludedStreetNames)")
+        print("  landmarks \(r.landmarkRecords), areas \(r.areaRecords)")
+        print("  places \(r.placeRecords), border runs \(r.borderRuns), home \(r.home ?? "none")")
+        print(String(format: "time %.1f s", seconds))
+    } catch {
+        fail("gullfire-pack labels: \(error)", status: 1)
+    }
+    exit(0)
+}
+
+do {
+    let m = try PackageWriter.write(cityDirectory: directory, outOfCore: ProcessInfo.processInfo.environment["GULLFIRE_OUT_OF_CORE"] == "1",
+                                    excludedNames: excludedNames)
     print("city \(m.name): \(m.solidCount) solids, \(m.solidTriangleCount) triangles")
     print("segments \(m.segmentCount): " + m.lineGroups.map { "\($0.name) \($0.count)" }.joined(separator: ", "))
     print("heights: measured \(m.heights.measured), floors \(m.heights.floors), default \(m.heights.defaulted)")

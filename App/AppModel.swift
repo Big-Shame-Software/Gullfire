@@ -98,6 +98,144 @@ final class AppModel {
     var hud = HUDReadout()
     /// The route list shown when C cycles the route (D1). Nil until the first cycle.
     var routeList: RouteList?
+    /// The where-you-are line (1.4 step 3), 4 Hz, from the index below. Nil when nothing is within range.
+    var whereLine: String?
+    /// The street and landmark index of the open map, built off the main thread when the map opens.
+    private(set) var whereIndex: WhereAreYou?
+    /// The 3D view's labels (1.4 step 4): L's level, the names of the open map (read off the main thread when it opens),
+    /// and whether the "no street names" notice has been shown for this map.
+    var labelLevel: LabelLevel = .off
+    private(set) var labelSet: LabelSet?
+    var labelNoStreetsSaid = false
+    /// Backing pixels per point of the flight view. The HUD and the overlays are placed in drawable pixels.
+    var pixelsPerPoint = 2.0
+    /// Where the overlays sit, in drawable pixels (the HUD pass sets it each frame; SwiftUI places the lists by it).
+    var overlayLayout: OverlayLayout?
+    /// The text the HUD's VoiceOver element reads, updated at 4 Hz.
+    var hudSpeech = ""
+
+    /// The HUD's text inputs, from the readout and the flight state.
+    var hudState: HUDTextState {
+        var s = HUDTextState()
+        s.mode = hud.mode
+        s.endless = hud.endless
+        s.altitudeFt = hud.altitudeFt
+        s.heightTargetFt = hud.heightTargetFt
+        s.heightOffsetM = hud.heightOffsetM
+        s.speedKt = hud.speedKt
+        s.headingDeg = hud.headingDeg
+        s.latitude = hud.latitude
+        s.longitude = hud.longitude
+        s.proximityWarning = hud.proximityWarning
+        s.boundaryWarning = hud.boundaryWarning
+        s.mouseFlight = mouseFlight
+        s.pickMode = pickMode
+        s.pickLine = pickLine
+        s.notice = notice
+        s.perf = HUDTextState.Perf(resolution: perf.resolution, fps: perf.fps, frameWorstMs: perf.frameWorstMs,
+                                   gpuMs: perf.gpuMs, footprintMB: perf.footprintMB)
+        s.problem = problem
+        s.whereLine = whereLine
+        return s
+    }
+
+    /// Reads the open map's label names (streets, areas, landmarks) off the main thread (1.4 step 4).
+    func startLabelSet(_ package: CityPackage) {
+        labelSet = nil
+        labelNoStreetsSaid = false
+        let directory = package.directory
+        let excluded = recipes.excludedNames ?? []
+        Task.detached(priority: .utility) { [weak self] in
+            var loaded: LabelSet?
+            do { loaded = try LabelSet.load(directory: directory, excluded: excluded) } catch {
+                #if DEBUG
+                print("gullfire-labels: names did not load: \(error)")
+                #endif
+            }
+            guard let set = loaded else { return }
+            await MainActor.run {
+                guard let self, self.city?.directory == directory else { return }
+                self.labelSet = set
+            }
+        }
+    }
+
+    // MARK: Automatic names (1.4 D8)
+
+    /// Builds run one at a time on this queue, at utility priority, so the flight keeps its frames.
+    private static let namesQueue = DispatchQueue(label: "Gullfire.names", qos: .utility)
+    /// The names build running for the open map, if any. The flight reads it each frame (`FlightRenderer`).
+    var namesBuild: NamesBuildJob?
+    /// When the progress notice was last set, on the CACurrentMediaTime clock (the notice updates 4 times a second).
+    var namesNoticeAt = 0.0
+
+    /// Starts the names build when the map lacks map.bin or labels.json and has its raw roads. Any build still running
+    /// for another map is cancelled first; builds queue behind each other on `namesQueue`.
+    func startNamesBuild(_ package: CityPackage) {
+        cancelNamesBuild()
+        guard NamesBuild.needsBuild(directory: package.directory) else { return }
+        let job = NamesBuildJob(directory: package.directory)
+        namesBuild = job
+        namesNoticeAt = CACurrentMediaTime()
+        notice = NamesBuild.progressText(0)
+        noticeUntil = .greatestFiniteMagnitude
+        let excluded = recipes.excludedNames ?? []
+        Self.namesQueue.async { job.run(excludedNames: excluded) }
+    }
+
+    /// Asks the running names build to stop, and forgets it. Its temporary files are removed by the build itself.
+    func cancelNamesBuild() {
+        guard let job = namesBuild else { return }
+        job.cancel()
+        namesBuild = nil
+        notice = nil
+        noticeUntil = 0
+    }
+
+    /// Builds the where-you-are index for the open map, off the main thread. Replaced when another map opens.
+    func startWhereIndex(_ package: CityPackage) {
+        startLabelSet(package)
+        whereIndex = nil
+        whereLine = nil
+        let directory = package.directory
+        let excluded = recipes.excludedNames ?? []
+        let landmarks = ((try? package.landmarks()) ?? []).map { (name: $0.name, east: $0.east, north: $0.north) }
+        Task.detached(priority: .utility) { [weak self] in
+            let graph: StreetGraph?
+            do { graph = try StreetGraph.load(from: directory) } catch {
+                #if DEBUG
+                print("gullfire-where: streets.json did not load: \(error)")
+                #endif
+                return
+            }
+            guard let graph else {
+                #if DEBUG
+                print("gullfire-where: no streets.json in \(directory.path)")
+                #endif
+                return
+            }
+            let started = Date()
+            // The places (1.4 suburb names) come from labels.json: none for a format 1 file, which keeps the line as it was.
+            let labels = try? Labels.read(from: directory.appendingPathComponent(Labels.fileName))
+            let index = WhereAreYou(graph: graph, landmarks: landmarks, excluded: excluded,
+                                    places: labels?.places ?? [], home: labels?.home)
+            #if DEBUG
+            let ms = Date().timeIntervalSince(started) * 1000
+            print(String(format: "gullfire-where: index ready (%d stretches, %d landmarks, %d places) after %.0f ms",
+                         index.stretchCount, landmarks.count, labels?.places.count ?? 0, ms))
+            #endif
+            await MainActor.run {
+                guard let self else { return }
+                guard self.city?.directory == directory else {
+                    #if DEBUG
+                    print("gullfire-where: index dropped, the map changed")
+                    #endif
+                    return
+                }
+                self.whereIndex = index
+            }
+        }
+    }
     /// Whether the Gullfire glider model is installed. The G legend row and the View menu item appear only when it is.
     var hasGlider = false
     var perf = PerfReadout()
@@ -219,6 +357,7 @@ final class AppModel {
             // A named map flies straight away, as before: no picker, so scripts and renders are unchanged.
             do {
                 city = try CityPackage.open(directory: Self.cityDirectory())
+                if let city { startWhereIndex(city); startNamesBuild(city) }
                 timing.mark("city package opened")
                 timing.checkpoint("mark 1 CityPackage.open")
             } catch {
@@ -327,6 +466,7 @@ final class AppModel {
     func chooseCity(_ entry: CityEntry) {
         do {
             city = try CityPackage.open(directory: entry.directory)
+            if let city { startWhereIndex(city); startNamesBuild(city) }
             problem = nil
             Self.defaults.set(entry.directory.path, forKey: Self.lastCityKey)
         } catch {
@@ -359,6 +499,10 @@ final class AppModel {
         guard canChooseMap else { return }
         flight = nil
         city = nil
+        whereIndex = nil
+        whereLine = nil
+        labelSet = nil
+        cancelNamesBuild()
         problem = nil
         catalog = CityCatalog.scan(roots: Self.cityRoots())
     }

@@ -1,6 +1,7 @@
 {
   "format": 1,
-  "note": "The one list that Tools/build_city.sh and the app's Settings > Maps both read. Figures are from the one 48 GB Mac that has built these maps (Spikes/NOTES.md); minRamGB and freeDiskGB add a margin and are estimates, not measurements. The build is the heavy part; flying is light on any Mac.",
+  "note": "The one list that Tools/build_city.sh and the app's Settings > Maps both read. Figures are from the one 48 GB Mac that has built these maps (Spikes/NOTES.md); minRamGB and freeDiskGB add a margin and are estimates, not measurements. The build is the heavy part; flying is light on any Mac. Names that contain any word in excludedNames, matched as whole words regardless of case, are never written or shown.",
+  "excludedNames": ["Trump"],
   "measuredOn": "48 GB Mac mini (M4 Pro)",
   "overtureRelease": "2026-10-21.0",
   "recipes": [

@@ -14,11 +14,12 @@ public enum Shaders {
         SolidOut o; o.pos = u.vp * float4(float3(p[vid]), 1); return o;
     }
     fragment void solidF() {}
-    struct LineOut { float4 pos [[position]]; float across; float halfW; float dist; float3 world; };
+    struct LineOut { float4 pos [[position]]; float across; float dist; float3 world; };
     vertex LineOut lineV(uint vid [[vertex_id]], uint iid [[instance_id]], const device Seg *s [[buffer(0)]], constant U &u [[buffer(1)]]) {
-        const float2 corner[6] = { {0,-1},{1,-1},{0,1},{0,1},{1,-1},{1,1} };
+        // A triangle strip of 4 corners: the same two triangles as 6 listed vertices, with a third less vertex output.
+        const float2 corner[4] = { {0,-1},{1,-1},{0,1},{1,1} };
         float4 A = u.vp * float4(float3(s[iid].a), 1), B = u.vp * float4(float3(s[iid].b), 1);
-        LineOut o; o.across = 0; o.halfW = 0; o.dist = 0;
+        LineOut o; o.across = 0; o.dist = 0; o.world = float3(0);
         const float nearW = 0.5;
         if (A.w < nearW && B.w < nearW) { o.pos = float4(2, 2, 2, 1); return o; }
         if (A.w < nearW) A = mix(A, B, (nearW - A.w) / (B.w - A.w));
@@ -33,11 +34,11 @@ public enum Shaders {
         float4 P = c.x > 0.5 ? B : A;
         float2 off = n * c.y * halfW + dir * (c.x > 0.5 ? 0.5 : -0.5) * u.widthPx;
         o.pos = float4(P.xy + off / hv * P.w, P.z * (1.0 + u.bias), P.w);
-        o.across = c.y * halfW; o.halfW = 0.5 * u.widthPx; o.dist = P.w; o.world = c.x > 0.5 ? float3(s[iid].b) : float3(s[iid].a);
+        o.across = c.y * halfW; o.dist = P.w; o.world = c.x > 0.5 ? float3(s[iid].b) : float3(s[iid].a);
         return o;
     }
     fragment float4 lineF(LineOut i [[stage_in]], constant U &u [[buffer(1)]]) {
-        float a = saturate(i.halfW + 0.5 - abs(i.across));
+        float a = saturate(0.5 * u.widthPx + 0.5 - abs(i.across));
         float fade = u.fadeDist > 0 ? saturate(u.fadeDist / max(i.dist, 1.0)) : 1.0;
         float edge = u.cutoff > 0 ? saturate((u.cutoff - distance(i.world, u.eye)) / (0.2 * u.cutoff)) : 1.0;
         return u.color * a * mix(0.25, 1.0, fade) * edge;

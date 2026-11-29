@@ -17,6 +17,8 @@ final class PerfLog {
     var drawableSize = "n/a"
     private var lastFrame: Double?
     private let started = CACurrentMediaTime()
+    /// The launch time on the media clock: the base of the `t` in `gullfire-watch:` lines.
+    var launchTime: Double { started }
 
     /// Start-up memory marks (M2_MEMORY_BRIEF): `phys_footprint` read in-process after each step.
     private(set) var checkpoints: [(name: String, t: Double, mb: Double)] = []
@@ -35,6 +37,7 @@ final class PerfLog {
     private(set) var startupSamples: [(t: Double, mb: Double)] = []
 
     func startStartupSampler() {
+        StallWatch.start(launch: started)
         Task { @MainActor in
             while CACurrentMediaTime() - started < 3 {
                 startupSamples.append((CACurrentMediaTime() - started, Footprint.megabytes()))
@@ -195,4 +198,109 @@ final class PerfLog {
             String(format: "gullfire-perf: epochs launch %.3f full-screen %.3f end %.3f", wallClock(started), wallClock(fs), wallClock(end)),
         ]
     }
+}
+
+/// Main-thread stall watch (one-hitch-per-run). A background thread asks the main queue for an answer every 50 ms.
+/// No answer for more than 300 ms is logged once per stall, in every build, with the final length when the main thread
+/// comes back. In Debug builds, a stall that passes 300 ms also gets one 1 s `sample` of this process (at most one per 5 s),
+/// so the heaviest main-thread stack is on disk. Nothing here runs on the main thread except the answer itself.
+final class StallWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private let launch: Double
+    /// When the outstanding ping was sent; nil once the main thread has answered it.
+    private var pingSentAt: Double?
+    private var inStall = false
+    private var lastSampleAt = -10.0
+    /// No sample starts within this many seconds of launch: attaching `sample` makes dlopen wait, so a stall sampled then grew to 42 s.
+    private static let quietAfterLaunch = 10.0
+    #if DEBUG
+    private var sampler: Process?
+    /// Samples taken in the current stall (at most 3), and when the last one was taken.
+    private var stallSamples = 0
+    private var stallSampleAt = 0.0
+    #endif
+
+    private init(launch: Double) {
+        self.launch = launch
+    }
+
+    static func start(launch: Double) {
+        let watch = StallWatch(launch: launch)
+        let thread = Thread { watch.run() }
+        thread.name = "gullfire-stall-watch"
+        thread.start()
+    }
+
+    private func run() {
+        while true {
+            Thread.sleep(forTimeInterval: 0.05)
+            let now = CACurrentMediaTime()
+            lock.lock()
+            if let sent = pingSentAt {
+                let waited = now - sent
+                if waited > 0.3 && !inStall {
+                    inStall = true
+                    let t = now - launch
+                    print(String(format: "gullfire-watch: main thread stalled %.0f ms at %.2f s", waited * 1000, t))
+                    fflush(stdout)
+                    #if DEBUG
+                    // A new stall: one sample at once, at most one per 5 s across stalls.
+                    stallSamples = 0
+                    stallSampleAt = now
+                    if now - lastSampleAt >= 5 && now - launch >= Self.quietAfterLaunch {
+                        lastSampleAt = now
+                        stallSamples = 1
+                        takeSample(at: t)
+                    }
+                    #endif
+                }
+                #if DEBUG
+                // A stall that continues: another sample every 2 s, at most 3 per stall.
+                if inStall && stallSamples < 3 && now - stallSampleAt >= 2 && now - launch >= Self.quietAfterLaunch {
+                    stallSamples += 1
+                    stallSampleAt = now
+                    takeSample(at: now - launch)
+                }
+                #endif
+            } else {
+                pingSentAt = now
+                DispatchQueue.main.async { [self] in self.answer() }
+            }
+            lock.unlock()
+        }
+    }
+
+    /// Runs on the main queue.
+    private func answer() {
+        let now = CACurrentMediaTime()
+        lock.lock()
+        if inStall, let sent = pingSentAt {
+            print(String(format: "gullfire-watch: main thread back after a stall of %.0f ms, at %.2f s", (now - sent) * 1000, now - launch))
+            fflush(stdout)
+            inStall = false
+        }
+        pingSentAt = nil
+        lock.unlock()
+    }
+
+    #if DEBUG
+    /// Starts `sample` on this process for one second. Not waited on: it runs beside the stalled main thread.
+    private func takeSample(at t: Double) {
+        let dir = ProcessInfo.processInfo.environment["GULLFIRE_SNAPSHOT_TO"] ?? NSTemporaryDirectory()
+        let path = (dir as NSString).appendingPathComponent(String(format: "gullfire-stall-%.2fs.txt", t))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        process.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "1", "-mayDie", "-file", path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            sampler = process
+            print("gullfire-watch: sampling the main thread for 1 s to \(path)")
+        } catch {
+            print("gullfire-watch: could not start sample: \(error)")
+        }
+        fflush(stdout)
+    }
+    #endif
 }
