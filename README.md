@@ -8,7 +8,7 @@
 
 Gullfire is a native macOS app that flies a simulated aircraft over a real city, drawn as green hidden-line wireframes on black.
 
-In 1981 a movie imagined what a navigation computer would show a pilot coming in over a city at night: green lines on black, every building a box. We liked it enough to build it with real map data. Gullfire 1.4.0 is source only: there is no download, so you build it yourself. It needs macOS 27 on Apple silicon, Xcode 27, XcodeGen and uv. It does not do anything useful. I'm serious. It flies over Chicago and, if you build the bigger maps, much of Cook County, very carefully.
+In 1981 a movie imagined what a navigation computer would show a pilot coming in over a city at night: green lines on black, every building a box. We liked it enough to build it with real map data. Gullfire 1.4.1 is source only: there is no download, so you build it yourself. It needs macOS 27 on Apple silicon, Xcode 27, XcodeGen and uv. It does not do anything useful. I'm serious. It flies over Chicago and, if you build the bigger maps, much of Cook County, very carefully.
 
 <p align="center"><img src=".github/screenshots/c8-flight-scenic.png" alt="Gullfire flying the Scenic route over the Chicago map: tall towers drawn as green lines on black, with landmark names such as Willis Tower in boxes above them, the key list at the bottom left, the route list at the bottom and the flight readout in a strip along the bottom edge." width="720"></p>
 
@@ -138,7 +138,7 @@ The app never downloads or builds anything for this except the background build 
 
 **Gullfire > About Gullfire** opens the About window. It shows the version and the build number, and the map credit once a city is loaded. It follows the light or dark appearance of your Mac.
 
-<p align="center"><img src=".github/screenshots/c6-about-light.png" alt="The About window in light appearance: the publisher mark, the Gullfire icon, Version 1.4.0 (7), the tagline, the shelf line, the OpenStreetMap and Overture credit, the N©! line and the public-domain line." width="300"> <img src=".github/screenshots/c6-about-dark.png" alt="The About window in dark appearance, with the same lines." width="300"></p>
+<p align="center"><img src=".github/screenshots/c6-about-light.png" alt="The About window in light appearance: the publisher mark, the Gullfire icon, Version 1.4.1 (8), the tagline, the shelf line, the OpenStreetMap and Overture credit, the N©! line and the public-domain line." width="300"> <img src=".github/screenshots/c6-about-dark.png" alt="The About window in dark appearance, with the same lines." width="300"></p>
 
 ### Getting a city
 

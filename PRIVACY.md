@@ -1,6 +1,6 @@
 # Privacy
 
-Gullfire 1.4.0. Last updated 2026-11-29.
+Gullfire 1.4.1. Last updated 2026-11-29.
 
 Gullfire does not collect, send or share any information about you. It has no account, no analytics, no crash reports, no advertising and no third-party services. It asks macOS for no special permissions of its own.
 
@@ -9,7 +9,7 @@ Gullfire does not collect, send or share any information about you. It has no ac
 - **It never uses the network.** The app makes no connections of its own.
 - **It reads** the maps you built, any music folder, cathedral track or MIDI file you choose in Settings, and a glider model file if you install one. Settings ▸ Maps also reads how much memory this Mac has and how much disk space is free, to show which maps it can build. All of it is read on your Mac and none of it is sent anywhere.
 - **It writes** its own settings, in the app's preferences: your colour scheme, key-list and music choices, and the paths of the music folder and files you picked.
-- **It can add names to a map.** When you open a map that has no names yet and still has the `raw` folder its build kept, the app builds the names from that folder. It writes two files into the map's own folder: `map.bin` and `labels.json`. While it works, it writes them under temporary names ending in `.partial` and removes those when it finishes. If you quit in the middle, the `.partial` files can be left behind; they are safe to delete. It downloads nothing to do this.
+- **It can add names to a map.** When you open a map that has no names yet and still has the `raw` folder its build kept, the app builds the names from that folder. It writes two files into the map's own folder: `map.bin` and `labels.json`. While it works, it writes them under temporary names ending in `.partial` and removes those when it finishes. If you quit in the middle, it removes them the next time you open that map. It downloads nothing to do this.
 - **It prints diagnostic lines to the console**: start-up steps, frame timing, and the names of music files it skipped. It does not save them to a file or send them anywhere.
 - **Settings has a link** to a web page (IMSLP, for a Debussy score). It opens in your web browser. That connection is your browser's, not Gullfire's.
 

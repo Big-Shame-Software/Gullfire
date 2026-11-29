@@ -171,8 +171,12 @@ final class AppModel {
 
     /// Starts the names build when the map lacks map.bin or labels.json and has its raw roads. Any build still running
     /// for another map is cancelled first; builds queue behind each other on `namesQueue`.
+    /// Every open first removes `.partial` files left by a build that was interrupted (the app quit mid-build). It runs
+    /// on `namesQueue`, so it waits for any earlier build of this map to stop and never races one.
     func startNamesBuild(_ package: CityPackage) {
         cancelNamesBuild()
+        let directory = package.directory
+        Self.namesQueue.async { NamesBuild.removeLeftovers(directory: directory) }
         guard NamesBuild.needsBuild(directory: package.directory) else { return }
         let job = NamesBuildJob(directory: package.directory)
         namesBuild = job

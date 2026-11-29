@@ -2,11 +2,15 @@
 
 All notable changes to Gullfire are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Gullfire uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.1] - 2026-11-29
 
 ### Changed
 
-- `PRIVACY.md` brought up to date for 1.4.0. It now lists the name files the app can write into a map's folder (`map.bin` and `labels.json`), the memory and free-disk check in Settings ▸ Maps, and `Tools/build_city.sh` with its `--labels` download. Nothing the app does changed; the policy should have said this when 1.3.0 and 1.4.0 shipped.
+- `PRIVACY.md` brought up to date for 1.4.0. It now lists the name files the app can write into a map's folder (`map.bin` and `labels.json`), the memory and free-disk check in Settings ▸ Maps, and `Tools/build_city.sh` with its `--labels` download. It describes what 1.4.0 already did; the policy should have said this when 1.3.0 and 1.4.0 shipped.
+
+### Fixed
+
+- Temporary name files (`map.bin.partial`, `labels.json.partial`) left in a map's folder when the app quit while adding names are now removed the next time that map opens. Before, they stayed for good once the map had its names some other way, such as `Tools/build_city.sh <id> --labels`.
 
 ## [1.4.0] - 2026-11-29
 

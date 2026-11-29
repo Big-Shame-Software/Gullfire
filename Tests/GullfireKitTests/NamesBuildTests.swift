@@ -157,6 +157,22 @@ struct NamesBuildTests {
         #expect(!Self.exists(folder, Labels.fileName + LabelBuilder.partialSuffix))
     }
 
+    /// 1.4.1: a map whose names were finished some other way (`build_city.sh --labels`, or no raw folder left) never
+    /// rebuilds, so the rebuild cannot clear an old run's partials. The clean-up on open must, and keep the names.
+    @Test func leftoversBesideFinishedNamesAreRemovedAndTheNamesKept() throws {
+        let folder = try Self.folder(raw: false)
+        try Self.write(folder, MapRoads.fileName, "finished map")
+        try Self.write(folder, Labels.fileName, "finished labels")
+        try Self.write(folder, MapRoads.fileName + LabelBuilder.partialSuffix, "torn")
+        try Self.write(folder, Labels.fileName + LabelBuilder.partialSuffix, "torn")
+        #expect(!NamesBuild.needsBuild(directory: folder))
+        NamesBuild.removeLeftovers(directory: folder)
+        #expect(!Self.exists(folder, MapRoads.fileName + LabelBuilder.partialSuffix))
+        #expect(!Self.exists(folder, Labels.fileName + LabelBuilder.partialSuffix))
+        #expect(try String(contentsOf: folder.appendingPathComponent(MapRoads.fileName), encoding: .utf8) == "finished map")
+        #expect(try String(contentsOf: folder.appendingPathComponent(Labels.fileName), encoding: .utf8) == "finished labels")
+    }
+
     @Test func aBuildStoppedMidwayLeavesNoFiles() throws {
         let folder = try Self.folder(raw: true)
         var asked = 0
