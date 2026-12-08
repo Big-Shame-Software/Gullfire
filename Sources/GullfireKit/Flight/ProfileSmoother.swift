@@ -41,13 +41,19 @@ public enum ProfileSmoother {
     /// solved by conjugate gradients, because the constraint matrix is banded and sparse. A profile that already meets the
     /// limits is a fixed point. (A Gauss-Seidel sweep that raises each sample's neighbours instead does not converge: a
     /// curvature error at a crest moves to the next sample and never dies out.)
-    public static func smooth(altitudes: [Double], speeds: [Double], spacing: Double, settings: Settings = Settings()) -> [Double] {
+    ///
+    /// With `closed` false the profile is an open run (a flight plan): the first and last samples have no curvature limit,
+    /// since there is nothing before or after them, and there is no step from the last sample back to the first. Closed is
+    /// the default and builds exactly the rows it always has.
+    public static func smooth(altitudes: [Double], speeds: [Double], spacing: Double, settings: Settings = Settings(),
+                              closed: Bool = true) -> [Double] {
         let n = altitudes.count
         guard n >= 3, speeds.count == n, spacing > 0 else { return altitudes }
         let step = settings.gradient * spacing
         var rows: [Row] = []
         rows.reserveCapacity(5 * n)
         for j in 0..<n {
+            if !closed && (j == 0 || j == n - 1) { continue }
             let p = (j - 1 + n) % n, q = (j + 1) % n
             let s = max(speeds[j], settings.minSpeed)
             let d = settings.maxVerticalAcceleration * spacing * spacing / (s * s)
@@ -56,6 +62,7 @@ public enum ProfileSmoother {
             rows.append(Row(idx: [p, j, q], coef: [-1, 2, -1], rhs: d))
         }
         for k in 0..<n {
+            if !closed && k == n - 1 { continue }
             let q = (k + 1) % n
             // The step from sample k to k+1 is within the gradient limit, both ways.
             rows.append(Row(idx: [k, q], coef: [-1, 1], rhs: step))

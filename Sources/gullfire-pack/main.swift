@@ -81,7 +81,10 @@ if arguments[1] == "loops" {
             marks.set(index, reversed ? 1 : 0, works)
         }
         for i in 0..<count { graph.stretches[i].loops = marks.values[i] }
-        try JSONEncoder().encode(graph).write(to: city.appendingPathComponent(StreetGraph.fileName))
+        // Sorted keys, so the same map always gives the same bytes (the default key order can differ between processes).
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(graph).write(to: city.appendingPathComponent(StreetGraph.fileName))
         let any = graph.stretches.filter(\.canStartAny).count
         print("loops: \(any) of \(count) stretches can start a loop (forward \(marks.values.filter { $0[0] }.count), reversed \(marks.values.filter { $0[1] }.count))")
     } catch {

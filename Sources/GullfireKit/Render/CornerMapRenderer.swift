@@ -53,6 +53,35 @@ enum CornerMapShaders {
         uint2 p = uint2(i.pos.xy) - uint2(u.rect.xy);
         return tex.read(p);
     }
+    // The full map (M2b): the cached map texture over the dimmed flight. Its background lets a little of the flight through
+    // (alpha u.widthPx); the roads and everything else are opaque. u.color is the palette's background.
+    fragment float4 quadFadeF(QOut i [[stage_in]], constant MU &u [[buffer(1)]], texture2d<float> tex [[texture(0)]]) {
+        uint2 p = uint2(i.pos.xy) - uint2(u.rect.xy);
+        float4 c = tex.read(p);
+        float3 d = abs(c.rgb - u.color.rgb);
+        float a = max(max(d.r, d.g), d.b) < 0.02 ? u.widthPx : 1.0;
+        return float4(c.rgb, a);
+    }
+    // The paused flight's frame, scaled into u.rect: each pixel takes an n x n box of the frame (n = frame width / rect width).
+    // The box's mean is doubled and its brightest texel kept at three quarters, so one-pixel lines stay visible when shrunk.
+    // u.widthPx is the brightness (the dimmed flight behind the full map is drawn the same way at n = 1).
+    fragment float4 imageF(QOut i [[stage_in]], constant MU &u [[buffer(1)]], texture2d<float> tex [[texture(0)]]) {
+        float2 size = float2(tex.get_width(), tex.get_height());
+        float2 uv = (i.pos.xy - u.rect.xy) / u.rect.zw;
+        int n = int(clamp(round(size.x / u.rect.z), 1.0, 8.0));
+        int2 origin = int2(floor(uv * size)) - int2(n / 2);
+        int2 top = int2(size) - 1;
+        float3 sum = float3(0.0), brightest = float3(0.0);
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                float3 c = tex.read(uint2(clamp(origin + int2(x, y), int2(0), top))).rgb;
+                sum += c;
+                brightest = max(brightest, c);
+            }
+        }
+        float3 c = n > 1 ? max(min(sum / float(n * n) * 2.0, float3(1.0)), brightest * 0.75) : sum;
+        return float4(c * u.widthPx, 1.0);
+    }
     struct DotOut { float4 pos [[position]]; float2 local; float r; };
     vertex DotOut dotV(uint vid [[vertex_id]], uint iid [[instance_id]], const device float4 *d [[buffer(0)]], constant MU &u [[buffer(1)]]) {
         const float2 corner[6] = { {-1,-1},{1,-1},{-1,1},{-1,1},{1,-1},{1,1} };
@@ -91,6 +120,9 @@ struct MapExtras: Sendable {
     var places: PlaceIndex
     var borders: [[SIMD2<Double>]]
     var segments: [SIMD4<Float>]
+    /// The home place's districts and the home place's name, for the big whole view's names (C2 round 2).
+    var districts: [DistrictPoint] = []
+    var home: String?
 }
 
 /// The water prepared off the main thread: the features kept in the whole view and in the near view, the labels' extras,
@@ -125,8 +157,13 @@ private final class MapPrep: @unchecked Sendable {
 /// (never a wait on the GPU on the main thread); until then only the border and the overlay show. Each frame draws the
 /// texture, the border, the route with its casing, and the aircraft marker last.
 final class CornerMapRenderer {
-    /// Overlay draws per frame: texture, route casing, route dash, border, aircraft outline, aircraft ink.
-    private static let overlayDraws = 6
+    /// Overlay draws per frame: texture, route casing, route dash, border, aircraft outline, aircraft ink, way-back casing,
+    /// way-back dash, and at full size the dimmed flight behind the map and the preview's frame.
+    private static let overlayDraws = 10
+    /// The full map's background lets this share of the dimmed flight through (M2b).
+    static let fullBackgroundOpacity: Float = 0.86
+    /// How bright the flight behind the full map is drawn, before the map's background covers it.
+    static let fullDimBrightness: Float = 0.35
     /// Draws in one texture pass: water, up to three road tiers, the border casing and the border dots.
     private static let passDraws = 6
     /// Dots a slot's buffer holds (Cook County's shared borders give about 1,700 in the whole view).
@@ -146,6 +183,8 @@ final class CornerMapRenderer {
             if mode.isOn, !oldValue.isOn { requestedAt = CACurrentMediaTime(); lastReadyMs = nil }
         }
     }
+    /// The corner's size (Shift-Tab). A change gives the build key a new width, so the texture is rebuilt at the new size.
+    var size: CornerMapSize = .small
 
     private var roads: MapRoads?
     private var roadBuffer: MTLBuffer?
@@ -162,15 +201,29 @@ final class CornerMapRenderer {
     private var borderCount = 0
     /// The place names: the key they were laid out for, the names placed, and the text runs drawn this frame.
     private var namesKey: BuildKey?
+    /// The layers the names were laid out for (L1): a flipped town or neighbourhood switch lays them out again.
+    private var namesLayers = MapLayers()
     private var placedNames: [PlacedName] = []
-    /// The place name runs for this frame (near view only). The renderer draws them with the HUD's text.
+    /// The place name runs for this frame: the near view, and the whole view with borders at the big size (`showsNames`).
+    /// The renderer draws them with the HUD's text.
     private(set) var nameRuns: [TextRun] = []
+    /// The click-to-fly plan's points (east, north), set by the app each frame: a numbered ring at each, and dashed legs from
+    /// the aircraft through them. Empty draws nothing. `planRuns` are the numbers, drawn with the HUD's text.
+    var plan = CornerMapPlan.Draw.empty
+    private(set) var planRuns: [TextRun] = []
+    /// Where the map is drawn this frame, for a click: the projection, the corner's rectangle and the scale (nil when off).
+    /// Set by `prepare`; the click reads what the last frame drew.
+    private(set) var pickGeometry: (projection: CornerMapProjection, rect: CGRect, scale: Double)?
+    /// The flight's preview at full size (set by `prepare`), else nil. Names and plan numbers under it are left out.
+    private(set) var preview: FullMapPreview?
 
     private let device: MTLDevice
     private let residency: MTLResidencySet
     private let segTexturePipeline: MTLRenderPipelineState
     private let segPipeline: MTLRenderPipelineState
     private let quadPipeline: MTLRenderPipelineState
+    private let quadFadePipeline: MTLRenderPipelineState
+    private let imagePipeline: MTLRenderPipelineState
     private let dotPipeline: MTLRenderPipelineState
     private let depthNone: MTLDepthStencilState
     /// One map texture and built key per frame slot. A slot's texture is written only when that slot's previous frame
@@ -211,6 +264,8 @@ final class CornerMapRenderer {
 
     private struct BuildKey: Equatable {
         var mode: CornerMapMode
+        /// The borders switch (L1): the texture holds the borders, so flipping it rebuilds the texture.
+        var borders: Bool
         var box: MapBox
         var width: Int
         var height: Int
@@ -274,6 +329,8 @@ final class CornerMapRenderer {
             var extras = MapExtras(places: PlaceIndex(places: []), borders: [], segments: [])
             if let labels = try? city.labels() {
                 extras.places = PlaceIndex(places: labels.places.map(PlaceShape.init))
+                extras.districts = DistrictPoint.of(labels)
+                extras.home = labels.home
                 extras.borders = labels.borders.map { flat in
                     stride(from: 0, to: flat.count - 1, by: 2).map { SIMD2(flat[$0], flat[$0 + 1]) }
                 }
@@ -290,19 +347,29 @@ final class CornerMapRenderer {
             f.library = library
             return f
         }
-        func pipeline(_ vertex: String, _ fragment: String, samples: Int) throws -> MTLRenderPipelineState {
+        func pipeline(_ vertex: String, _ fragment: String, samples: Int, blend: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTL4RenderPipelineDescriptor()
             d.vertexFunctionDescriptor = function(vertex)
             d.fragmentFunctionDescriptor = function(fragment)
             d.rasterSampleCount = samples
             let colour = d.colorAttachments[0]!
             colour.pixelFormat = .bgra8Unorm
-            colour.blendingState = .disabled
+            if blend {
+                colour.blendingState = .enabled
+                colour.sourceRGBBlendFactor = .sourceAlpha
+                colour.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                colour.sourceAlphaBlendFactor = .one
+                colour.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            } else {
+                colour.blendingState = .disabled
+            }
             return try compiler.makeRenderPipelineState(descriptor: d)
         }
         segTexturePipeline = try pipeline("segV", "segF", samples: 1)
         segPipeline = try pipeline("segV", "segF", samples: OffscreenTarget.sampleCount)
         quadPipeline = try pipeline("quadV", "quadF", samples: OffscreenTarget.sampleCount)
+        quadFadePipeline = try pipeline("quadV", "quadFadeF", samples: OffscreenTarget.sampleCount, blend: true)
+        imagePipeline = try pipeline("quadV", "imageF", samples: OffscreenTarget.sampleCount)
         dotPipeline = try pipeline("dotV", "dotF", samples: 1)
 
         let depth = MTLDepthStencilDescriptor()
@@ -347,7 +414,8 @@ final class CornerMapRenderer {
     func prepare(drawableWidth: Int, drawableHeight: Int, palette: Palette, aircraft: AircraftPose?, route: Route?) {
         guard mode.isOn else { return }
         let scale = CornerMapLayout.scale(drawableHeight: Double(drawableHeight))
-        let rect = CornerMapLayout.rect(drawable: CGSize(width: drawableWidth, height: drawableHeight), scale: scale)
+        let rect = CornerMapLayout.rect(drawable: CGSize(width: drawableWidth, height: drawableHeight), scale: scale, size: size)
+        preview = size == .full ? FullMapPreview.make(drawable: CGSize(width: drawableWidth, height: drawableHeight), scale: scale) : nil
         if let aircraft {
             near = (near ?? NearWindow(centreEast: aircraft.east, centreNorth: aircraft.north))
                 .updated(east: aircraft.east, north: aircraft.north)
@@ -356,19 +424,71 @@ final class CornerMapRenderer {
         }
         let box = mode == .near ? (near?.box ?? extent) : extent
         updateRoute(route)
-        let key = BuildKey(mode: mode, box: box, width: Int(rect.width), height: Int(rect.height), scale: scale,
+        let key = BuildKey(mode: mode, borders: labels.mapLayers(mode: mode, size: size).borders, box: box,
+                           width: Int(rect.width), height: Int(rect.height), scale: scale,
                            line: palette.line, background: palette.background)
         pendingKey = key
         updateNames(key: key, aircraft: aircraft, rect: rect)
+        let projection = CornerMapProjection(box: box, in: rect)
+        pickGeometry = (projection, rect, scale)
+        updatePlanRuns(projection: projection, rect: rect, scale: scale, ink: palette.line)
     }
+
+    /// The numbers of the plan's rings, each centred in its ring, for the points inside the map.
+    private func updatePlanRuns(projection: CornerMapProjection, rect: CGRect, scale: Double, ink: SIMD3<Float>) {
+        guard !plan.rings.isEmpty else { planRuns = []; return }
+        let size = max(1, Int((CornerMapPlan.numberPt * scale).rounded()))
+        let metrics = TextFont.metrics(pixelSize: size)
+        planRuns = plan.rings.compactMap { ring in
+            let c = projection.point(east: ring.point.x, north: ring.point.y)
+            guard rect.contains(c), !(preview?.panel.contains(c) ?? false), !(covered?.contains(c) ?? false) else { return nil }
+            let text = String(ring.number)
+            return TextRun(text: text, x: Double(c.x) - metrics.advance * Double(text.count) / 2, y: Double(c.y) - metrics.lineHeight / 2,
+                           pixelSize: size, ink: ink, opacity: 1, plate: TextPlate(colour: .zero, alpha: 1, padding: 2 * scale))
+        }
+    }
+
+    /// `GULLFIRE_MAP_NAMES=0`: no place names, for the frame-time comparison (C2's check). Debug builds only.
+    static let namesOffForMeasurement: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["GULLFIRE_MAP_NAMES"] == "0"
+        #else
+        false
+        #endif
+    }()
+
+    /// The pixel size of a district's name at a scale.
+    static func districtSize(scale: Double) -> Int { max(1, Int((PlaceNames.districtTextPt * scale).rounded())) }
 
     /// The pixel size of the place names at a scale.
     static func nameSize(scale: Double) -> Int { max(1, Int((PlaceNames.textPt * scale).rounded())) }
 
-    /// The place names of the near view. They are laid out again when the key changes (a recentre or a new size), from
-    /// the places once they are prepared; the names under the aircraft's marker are left out, every frame. Main thread.
+    /// A panel drawn over the map this frame (the L panel, L1), in drawable pixels: names and plan numbers under it are left out,
+    /// as under the full map's preview. Set by the app; nil for none.
+    var covered: CGRect?
+
+    /// The label switches (L1), set by the app: which names and whether the borders are drawn (`LabelSwitches.mapLayers`).
+    var labels = LabelSwitches.firstLaunch
+
+    /// Whether a mode at a size can draw place names: the near view at every size (1.4), and the whole view at the big and full
+    /// sizes (C2). The small map's whole view stays as 1.4 had it. The switches then decide which names (`mapLayers`).
+    static func showsNames(mode: CornerMapMode, size: CornerMapSize) -> Bool {
+        mode == .near || (mode == .whole && size != .small)
+    }
+
+    /// What the whole view's name layout is given (L1): the town switch decides the places, the neighbourhood switch the
+    /// districts. Without towns the districts are laid out alone, in all the room.
+    static func wholeNameInputs(layers: MapLayers, places: PlaceIndex, districts: [DistrictPoint]) -> (places: PlaceIndex, districts: [DistrictPoint]) {
+        (layers.towns ? places : PlaceIndex(places: []), layers.districts ? districts : [])
+    }
+
+    /// The place names of the near view and of the big whole view with borders. They are laid out again when the key changes
+    /// (a recentre or a new size), from the places once they are prepared; the names under the aircraft's marker and the
+    /// plan's rings are left out, every frame. Main thread. `GULLFIRE_MAP_NAMES=0` turns them off (measurement only).
     private func updateNames(key: BuildKey, aircraft: AircraftPose?, rect: CGRect) {
-        guard key.mode == .near, let places = prep.result()?.extras.places, !places.isEmpty else {
+        let layers = labels.mapLayers(mode: key.mode, size: size)
+        guard Self.showsNames(mode: key.mode, size: size), layers.names, !Self.namesOffForMeasurement,
+              let extras = prep.result()?.extras, !extras.places.places.isEmpty else {
             nameRuns = []
             namesKey = nil
             return
@@ -381,13 +501,38 @@ final class CornerMapRenderer {
             let r = (CornerMapStyle.ringRadiusPt + CornerMapStyle.aircraftLinePt / 2 + CornerMapStyle.aircraftOutlinePt) * scale
             square = CGRect(x: Double(c.x) - r, y: Double(c.y) - r, width: 2 * r, height: 2 * r)
         }
-        if namesKey != key {
+        // The plan's rings, as squares: a name under one is hidden as under the aircraft.
+        let planRing = (CornerMapPlan.ringRadiusPt + 2) * scale
+        let marks = [square, preview?.panel, covered].compactMap { $0 } + plan.rings.map { ring in
+            let c = proj.point(east: ring.point.x, north: ring.point.y)
+            return CGRect(x: Double(c.x) - planRing, y: Double(c.y) - planRing, width: 2 * planRing, height: 2 * planRing)
+        }
+        if namesKey != key || namesLayers != layers, key.mode != .near {
             namesKey = key
+            namesLayers = layers
+            let metrics = TextFont.metrics(pixelSize: Self.nameSize(scale: scale))
+            let layoutStart = CACurrentMediaTime()
+            let inputs = Self.wholeNameInputs(layers: layers, places: extras.places, districts: extras.districts)
+            placedNames = PlaceNames.wholeLayout(index: inputs.places, window: key.box,
+                                                 projection: proj, rect: rect, metrics: metrics,
+                                                 padding: PlaceNames.platePt * scale,
+                                                 districts: inputs.districts, home: extras.home,
+                                                 districtMetrics: TextFont.metrics(pixelSize: Self.districtSize(scale: scale)))
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["GULLFIRE_MAP_LOG"] == "1" {
+                let districts = placedNames.filter(\.isDistrict).count
+                print(String(format: "gullfire-map: whole names layout %.3f ms, %d towns, %d districts",
+                             (CACurrentMediaTime() - layoutStart) * 1000, placedNames.count - districts, districts))
+            }
+            #endif
+        } else if namesKey != key || namesLayers != layers {
+            namesKey = key
+            namesLayers = layers
             let reference = aircraft.map { SIMD2($0.east, $0.north) }
                 ?? SIMD2(key.box.minEast + key.box.width / 2, key.box.minNorth + key.box.height / 2)
             let metrics = TextFont.metrics(pixelSize: Self.nameSize(scale: scale))
             let layoutStart = CACurrentMediaTime()
-            placedNames = PlaceNames.layout(index: places, window: key.box, reference: reference, projection: proj, rect: rect,
+            placedNames = PlaceNames.layout(index: extras.places, window: key.box, reference: reference, projection: proj, rect: rect,
                                             metrics: metrics, padding: PlaceNames.platePt * scale, aircraftSquare: square)
             if ProcessInfo.processInfo.environment["GULLFIRE_MAP_LOG"] == "1" {
                 print(String(format: "gullfire-map: names layout %.3f ms, %d names", (CACurrentMediaTime() - layoutStart) * 1000,
@@ -395,9 +540,11 @@ final class CornerMapRenderer {
             }
         }
         nameRuns = placedNames.compactMap { name in
-            if let square, name.plate.intersects(square) { return nil }
+            if PlaceNames.hidden(name, by: marks) { return nil }
+            // A district's name is smaller and dimmer than a town's (size and brightness, never colour alone).
             return TextRun(text: name.text, x: Double(name.textOrigin.x), y: Double(name.textOrigin.y),
-                           pixelSize: Self.nameSize(scale: scale), ink: key.line * 0.9, opacity: 1,
+                           pixelSize: name.isDistrict ? Self.districtSize(scale: scale) : Self.nameSize(scale: scale),
+                           ink: key.line * (name.isDistrict ? 0.65 : 0.9), opacity: 1,
                            plate: TextPlate(colour: .zero, alpha: 1, padding: PlaceNames.platePt * scale))
         }
     }
@@ -484,7 +631,7 @@ final class CornerMapRenderer {
 
         // The border dots: placed in this texture's pixels, at the screen spacing of the map's style, into the slot's buffer.
         let style = CornerMapStyle.borderStyle(near: key.mode == .near, scale: scale)
-        let borderLines = key.mode.showsBorders ? prepared.extras.borders : []
+        let borderLines = key.borders ? prepared.extras.borders : []
         let dots = BorderDots.instances(lines: borderLines, projection: proj, rect: local,
                                         spacing: style.spacing, radius: style.radius, capacity: Self.dotCapacity)
         let dotCount = dots.count
@@ -551,7 +698,7 @@ final class CornerMapRenderer {
         }
         if waterLast { drawWater() }
         // The shared borders: the black casing, then the dots in the ink at full brightness, over the roads and water.
-        if key.mode.showsBorders, borderCount > 0, let borderBuffer {
+        if key.borders, borderCount > 0, let borderBuffer {
             drawSegments(buffer: borderBuffer, offset: 0, count: borderCount, width: style.casing,
                          color: SIMD3(0, 0, 0), dashOn: 0, dashPeriod: 0)
         }
@@ -592,7 +739,7 @@ final class CornerMapRenderer {
                        palette: Palette, aircraft: AircraftPose?) {
         guard mode.isOn else { return }
         let scale = CornerMapLayout.scale(drawableHeight: Double(drawableHeight))
-        let rect = CornerMapLayout.rect(drawable: CGSize(width: drawableWidth, height: drawableHeight), scale: scale)
+        let rect = CornerMapLayout.rect(drawable: CGSize(width: drawableWidth, height: drawableHeight), scale: scale, size: size)
         let box = pendingKey?.box ?? extent
         let proj = CornerMapProjection(box: box, in: rect)
         let frame = slots[index % slots.count]
@@ -607,8 +754,52 @@ final class CornerMapRenderer {
         let instances = frame.instances.contents().assumingMemoryBound(to: SIMD4<Float>.self)
         var count = 0
         for s in routeSegments { instances[count] = s; count += 1 }
-        let routeCount = count
+        // The plan's dashed legs, from the aircraft through its points: the route's own draws take them (same casing, same dashes).
+        // Cut into pieces of one route spacing, so the dash phase runs on as it does along a route.
+        // A leg that cannot be flown has no dashes: it gets X marks instead, in the marker's ink line.
         var marker: [SIMD4<Float>] = []
+        let trim = CornerMapPlan.ringRadiusPt * scale / proj.pixelsPerMetre
+        for leg in plan.legs {
+            let start: SIMD2<Double>
+            if let from = leg.from { start = from } else if let aircraft { start = SIMD2(aircraft.east, aircraft.north) } else { continue }
+            if leg.failed {
+                let a = proj.point(east: start.x, north: start.y), b = proj.point(east: leg.to.x, north: leg.to.y)
+                let pa = SIMD2(Double(a.x), Double(a.y)), pb = SIMD2(Double(b.x), Double(b.y))
+                let full = simd_distance(pa, pb)
+                guard full > 1e-6 else { continue }
+                let ring = CornerMapPlan.ringRadiusPt * scale
+                let d = (pb - pa) / full
+                let from = leg.from == nil ? pa : pa + d * ring
+                let to = pb - d * ring
+                if simd_dot(to - from, d) > 0 {
+                    marker += CornerMapPlan.crossSegments(from: from, to: to, every: CornerMapPlan.crossEveryPt * scale,
+                                                          size: CornerMapPlan.crossSizePt * scale)
+                }
+                continue
+            }
+            let segs = CornerMapPlan.legSegments(from: start, to: leg.to, step: routeSpacing, trimStart: leg.from == nil ? 0 : trim, trimEnd: trim,
+                                                 limit: Self.overlayCapacity - 64 - count)
+            for s in segs { instances[count] = s; count += 1 }
+        }
+        let routeCount = count
+        // The way back (join path or circling loop): thinner dashes, drawn after the legs, with its own casing.
+        let joinStart = count
+        for (a, b) in zip(plan.joinPath, plan.joinPath.dropFirst()) {
+            for s in CornerMapPlan.legSegments(from: a, to: b, step: routeSpacing, limit: Self.overlayCapacity - 64 - count) {
+                instances[count] = s; count += 1
+            }
+        }
+        if let circle = plan.circle {
+            let sides = 48
+            for k in 0..<sides {
+                let a0 = Double(k) / Double(sides) * 2 * .pi, a1 = Double(k + 1) / Double(sides) * 2 * .pi
+                let p = circle.centre + SIMD2(sin(a0), cos(a0)) * circle.radius, q = circle.centre + SIMD2(sin(a1), cos(a1)) * circle.radius
+                for s in CornerMapPlan.legSegments(from: p, to: q, step: routeSpacing, limit: Self.overlayCapacity - 64 - count) {
+                    instances[count] = s; count += 1
+                }
+            }
+        }
+        let joinCount = count - joinStart
         if let aircraft {
             let p = proj.point(east: aircraft.east, north: aircraft.north)
             let f = SIMD2<Double>(sin(aircraft.heading), -cos(aircraft.heading))
@@ -625,6 +816,29 @@ final class CornerMapRenderer {
                 let a0 = Double(k) / Double(CornerMapStyle.ringSegments) * 2 * .pi
                 let a1 = Double(k + 1) / Double(CornerMapStyle.ringSegments) * 2 * .pi
                 marker.append(seg(c + SIMD2(cos(a0), sin(a0)) * r, c + SIMD2(cos(a1), sin(a1)) * r))
+            }
+        }
+        // The tick across the join path at J1, in pixels, in the marker's ink line.
+        if plan.joinPath.count >= 2, let j1 = plan.joinPath.last, let j0 = plan.joinPath.dropLast().last {
+            let a = proj.point(east: j0.x, north: j0.y), b = proj.point(east: j1.x, north: j1.y)
+            let c = SIMD2<Double>(Double(b.x), Double(b.y))
+            let d = c - SIMD2<Double>(Double(a.x), Double(a.y))
+            let length = simd_length(d)
+            if length > 1e-6 {
+                let side = SIMD2(-d.y, d.x) / length * CornerMapStyle.joinTickHalfPt * scale
+                marker.append(seg(c - side, c + side))
+            }
+        }
+        // A ring at each plan point (the number inside it is a text run), in the aircraft marker's outlined ink line.
+        let planRing = CornerMapPlan.ringRadiusPt * scale
+        for ring in plan.rings {
+            let pp = proj.point(east: ring.point.x, north: ring.point.y)
+            let c = SIMD2<Double>(Double(pp.x), Double(pp.y))
+            if ring.crossed { marker += CornerMapPlan.cross(at: c, half: planRing) }
+            for k in 0..<CornerMapStyle.ringSegments {
+                let a0 = Double(k) / Double(CornerMapStyle.ringSegments) * 2 * .pi
+                let a1 = Double(k + 1) / Double(CornerMapStyle.ringSegments) * 2 * .pi
+                marker.append(seg(c + SIMD2(cos(a0), sin(a0)) * planRing, c + SIMD2(cos(a1), sin(a1)) * planRing))
             }
         }
         let markerStart = count
@@ -657,11 +871,14 @@ final class CornerMapRenderer {
         if let builtKey = builtKeys[si], builtKey == pendingKey, let texture = textures[si] {
             // The texture pass wrote this slot's texture earlier in this command buffer: a barrier orders the read after it.
             encoder.barrier(afterQueueStages: .fragment, beforeStages: .fragment, visibilityOptions: .device)
-            encoder.setRenderPipelineState(quadPipeline)
+            let full = size == .full
+            encoder.setRenderPipelineState(full ? quadFadePipeline : quadPipeline)
             let table = frame.overlayTables[0]
             frame.overlayUniforms[0].contents().storeBytes(of: MapUniforms(viewport: viewport, offset: identity.offset,
-                                                                            slope: identity.slope, color: SIMD4(0, 0, 0, 1),
-                                                                            widthPx: 0, dashOn: 0, dashPeriod: 0, along: 0,
+                                                                            slope: identity.slope,
+                                                                            color: full ? SIMD4(palette.background, 1) : SIMD4(0, 0, 0, 1),
+                                                                            widthPx: full ? Self.fullBackgroundOpacity : 0,
+                                                                            dashOn: 0, dashPeriod: 0, along: 0,
                                                                             rect: rectVector), as: MapUniforms.self)
             table.setTexture(texture.gpuResourceID, index: 0)
             table.setAddress(frame.overlayUniforms[0].gpuAddress, index: 1)
@@ -685,6 +902,19 @@ final class CornerMapRenderer {
             encoder.setArgumentTable(t2, stages: [.vertex, .fragment])
             encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: routeCount)
         }
+        if joinCount > 0 {
+            let thin = Float(CornerMapStyle.joinWidthPt) * ptScale, thinCasing = Float(CornerMapStyle.joinCasingPt) * ptScale
+            let t6 = setDraw(6, uniforms(world.offset, world.slope, color: SIMD3(0, 0, 0), width: thin + 2 * thinCasing),
+                             instanceOffset: joinStart)
+            encoder.setArgumentTable(t6, stages: [.vertex, .fragment])
+            encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: joinCount)
+            let t7 = setDraw(7, uniforms(world.offset, world.slope, color: ink, width: thin,
+                                         dashOn: Float(CornerMapStyle.joinDashOnPt) * ptScale,
+                                         dashPeriod: Float(CornerMapStyle.joinDashPeriodPt) * ptScale, along: dashStep),
+                             instanceOffset: joinStart)
+            encoder.setArgumentTable(t7, stages: [.vertex, .fragment])
+            encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: joinCount)
+        }
         let t3 = setDraw(3, uniforms(identity.offset, identity.slope, color: ink,
                                      width: Float(CornerMapStyle.borderPt) * ptScale), instanceOffset: borderStart)
         encoder.setArgumentTable(t3, stages: [.vertex, .fragment])
@@ -704,6 +934,30 @@ final class CornerMapRenderer {
             encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: markerCount)
         }
         encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: drawableWidth, height: drawableHeight))
+    }
+
+    /// Which of the two full-map image draws: the dimmed flight behind the map, or the preview's frame.
+    enum ImageDraw: Int { case background = 8, preview = 9 }
+
+    /// Draws `texture` (the paused flight's frame) scaled into `rect` at `brightness` (M2b). The frame was resolved by an
+    /// earlier pass of the same command buffer: a barrier orders the read after it.
+    func encodeImage(encoder: MTL4RenderCommandEncoder, slot index: Int, draw: ImageDraw, texture: MTLTexture, rect: CGRect,
+                     drawableWidth: Int, drawableHeight: Int, brightness: Float) {
+        let frame = slots[index % slots.count]
+        let k = draw.rawValue
+        let viewport = SIMD2(Float(drawableWidth), Float(drawableHeight))
+        let rectVector = SIMD4(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height))
+        frame.overlayUniforms[k].contents().storeBytes(of: MapUniforms(viewport: viewport, offset: .zero, slope: SIMD2(1, 1),
+                                                                        color: SIMD4(0, 0, 0, 1), widthPx: brightness, dashOn: 0,
+                                                                        dashPeriod: 0, along: 0, rect: rectVector), as: MapUniforms.self)
+        let table = frame.overlayTables[k]
+        table.setTexture(texture.gpuResourceID, index: 0)
+        table.setAddress(frame.overlayUniforms[k].gpuAddress, index: 1)
+        encoder.barrier(afterQueueStages: .all, beforeStages: .fragment, visibilityOptions: .device)
+        encoder.setDepthStencilState(depthNone)
+        encoder.setRenderPipelineState(imagePipeline)
+        encoder.setArgumentTable(table, stages: [.vertex, .fragment])
+        encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6)
     }
 
     private func seg(_ a: SIMD2<Double>, _ b: SIMD2<Double>) -> SIMD4<Float> {

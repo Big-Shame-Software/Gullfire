@@ -76,13 +76,13 @@ struct CityCatalogTests {
         #expect(CityCatalog.bboxContains(outer: big, inner: edge))
     }
 
-    @Test func routeKeysFollowTheCycleOrder() throws {
+    @Test func routeKeysAreScenicAndRiverInTheCycleOrderAndNeverTheStreetLoops() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("routekeys-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         for name in ["street-10.json", "street-2.json", "river.json", "street-2.report.json", "scenic.json", "notes.txt"] {
             FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: Data())
         }
-        #expect(CityCatalog.routeKeys(in: folder) == ["scenic", "river", "street-2", "street-10"])
+        #expect(CityCatalog.routeKeys(in: folder) == ["scenic", "river"])
     }
 }

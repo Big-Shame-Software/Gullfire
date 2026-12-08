@@ -18,10 +18,10 @@ struct CornerMapTests {
     @Test("Tab steps off, whole, near, off")
     func modeCycle() {
         #expect(CornerMapMode.off.next == .whole)
-        #expect(CornerMapMode.whole.next == .wholeBorders)
-        #expect(CornerMapMode.wholeBorders.next == .near)
-        #expect(!CornerMapMode.whole.showsBorders && CornerMapMode.wholeBorders.showsBorders && CornerMapMode.near.showsBorders)
-        #expect(CornerMapMode(hookName: "whole-borders") == .wholeBorders)
+        // L1 (D-0079): the "whole with borders" step went; borders and names follow the label switches.
+        #expect(CornerMapMode.whole.next == .near)
+        #expect(CornerMapMode.allCases == [.off, .whole, .near])
+        #expect(CornerMapMode(hookName: "whole-borders") == .whole)   // an old capture hook name still opens the map
         #expect(CornerMapMode.near.next == .off)
         #expect(CornerMapMode.off.isOn == false)
         #expect(CornerMapMode(hookName: "whole") == .whole)

@@ -101,15 +101,15 @@ public final class LabelPlacer {
         }
     }
 
-    /// Places the labels for `level` as seen from `camera`, into `out` (cleared first). `obstacles` are the overlay
+    /// Places the labels the switches show (`labels.kinds`: landmarks, neighbourhood areas, streets) as seen from `camera`, into `out` (cleared first). `obstacles` are the overlay
     /// rectangles in drawable pixels (empty rectangles are ignored). `heightAt` gives the tallest obstacle height in
     /// metres at a point in package metres (east, north); a label is hidden when its ray to the anchor passes under one.
     /// `elapsed` is the seconds since the last call, which drives the fades. `metrics` gives a font's metrics at a pixel size.
-    public func place(set: LabelSet, level: LabelLevel, camera: Camera, drawableWidth: Double, drawableHeight: Double,
+    public func place(set: LabelSet, labels: LabelSwitches, camera: Camera, drawableWidth: Double, drawableHeight: Double,
                       obstacles: [CGRect], elapsed: Double = 1, heightAt: (Double, Double) -> Float = { _, _ in 0 },
                       metrics: (Int) -> TextMetrics, out: inout [PlacedLabel]) {
         out.removeAll(keepingCapacity: true)
-        guard level != .off, drawableWidth > 0, drawableHeight > 0 else {
+        guard !labels.noneIn3D, drawableWidth > 0, drawableHeight > 0 else {
             alpha.removeAll(keepingCapacity: true)
             shownIDs.removeAll(keepingCapacity: true)
             return
@@ -122,20 +122,20 @@ public final class LabelPlacer {
 
         candidates.removeAll(keepingCapacity: true)
         for k in stages.indices { stages[k] = Stages() }
-        stages[LabelKind.landmark.rawValue].offered = level.showsLandmarks ? set.landmarks.count : 0
-        stages[LabelKind.area.rawValue].offered = level.showsAreas ? set.areas.count : 0
-        stages[LabelKind.street.rawValue].offered = level.showsStreets ? set.streets.count : 0
-        if level.showsLandmarks {
+        stages[LabelKind.landmark.rawValue].offered = labels.landmarks ? set.landmarks.count : 0
+        stages[LabelKind.area.rawValue].offered = labels.neighbourhoods ? set.areas.count : 0
+        stages[LabelKind.street.rawValue].offered = labels.streets ? set.streets.count : 0
+        if labels.landmarks {
             for (i, item) in set.landmarks.enumerated() {
                 gather(.landmark, index: i, item: item, eye: eye, vp: vp, W: W, H: H, heightAt: heightAt)
             }
         }
-        if level.showsAreas {
+        if labels.neighbourhoods {
             for (i, item) in set.areas.enumerated() {
                 gather(.area, index: i, item: item, eye: eye, vp: vp, W: W, H: H, heightAt: heightAt)
             }
         }
-        if level.showsStreets {
+        if labels.streets {
             set.streetIndices(nearE: Double(eye.x), n: Double(-eye.z), radius: Self.streetRadius, into: &nearby)
             for i in nearby {
                 gather(.street, index: i, item: set.streets[i], eye: eye, vp: vp, W: W, H: H, heightAt: heightAt)

@@ -3,7 +3,7 @@
   "note": "The one list that Tools/build_city.sh and the app's Settings > Maps both read. Figures are from the one 48 GB Mac that has built these maps (Spikes/NOTES.md); minRamGB and freeDiskGB add a margin and are estimates, not measurements. The build is the heavy part; flying is light on any Mac. Names that contain any word in excludedNames, matched as whole words regardless of case, are never written or shown.",
   "excludedNames": ["Trump"],
   "measuredOn": "48 GB Mac mini (M4 Pro)",
-  "overtureRelease": "2026-10-21.0",
+  "overtureRelease": "2026-11-18.0",
   "recipes": [
     {
       "id": "chicago",
@@ -53,9 +53,23 @@
       "diskGB": 9.5,
       "freeDiskGB": 24,
       "minRamGB": 16,
-      "buildPeakGB": 6.5,
+      "buildPeakGB": 7.5,
       "approxMinutes": 40,
       "outOfCore": true
+    },
+    {
+      "id": "nyc1976",
+      "folder": "New York 1976",
+      "displayName": "NYC 1976 (approximate)",
+      "areaKm2": 50,
+      "downloadMB": 52,
+      "diskGB": 0.2,
+      "freeDiskGB": 2,
+      "minRamGB": 8,
+      "buildPeakGB": 1,
+      "approxMinutes": 3,
+      "outOfCore": false,
+      "builder": "Tools/build_nyc1976.py"
     }
   ]
 }

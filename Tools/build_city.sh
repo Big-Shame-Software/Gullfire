@@ -6,13 +6,17 @@
 #   Tools/build_city.sh <id> [--build-dir DIR] [--overture-release latest|ID] [--dest DIR] [--no-install] [--force] [--yes] [--check-only]
 #   Tools/build_city.sh <id> --labels [--dest DIR] [--no-install] [--yes] [--check-only]
 #
-#   <id>   chicago, chicagowide, chicagocity or cookcounty (the ids in recipes.json)
+#   <id>   chicago, chicagowide, chicagocity, cookcounty or nyc1976 (the ids in recipes.json)
+#
+# A recipe with a "builder" in recipes.json (nyc1976) is built by that script instead of steps 1 to 8: it fetches its
+# own sources and builds the map into Cities/<folder>; the preflight, the question and the install are the same.
 #
 # Before anything is downloaded it prints what the map needs (download, disk, build memory,
 # minutes) and checks this Mac's memory and free disk against the recipe. Too small: it says
 # what the map needs and what this Mac has, and stops with nothing downloaded, unless --force.
 # Then it asks before the download (--yes skips the question). Steps:
 #   1. fetch the map's data (network) (Tools/fetch_city.py)
+#   2 to 8 run Tools/build_steps.sh on the map's folder (also used by the map converter):
 #   2. pack the city package (gullfire-pack; out of core for the wide maps)
 #   3. write the Scenic route (Tools/make_routes.py)
 #   4. write the River route (gullfire-pack routes)
@@ -57,7 +61,7 @@ usage() {
 usage: Tools/build_city.sh <id> [--build-dir DIR] [--overture-release latest|ID] [--dest DIR] [--no-install] [--force] [--yes] [--check-only]
        Tools/build_city.sh <id> --labels [--dest DIR] [--no-install] [--yes] [--check-only]
 
-  <id>           chicago, chicagowide, chicagocity or cookcounty (the ids in Resources/Recipes/recipes.json)
+  <id>           chicago, chicagowide, chicagocity, cookcounty or nyc1976 (the ids in Resources/Recipes/recipes.json)
   --build-dir DIR build in DIR/<folder> instead of Cities/<folder>. If DIR/<folder>/raw is
                  already there (for example an APFS clone, cp -c, of an earlier download), the
                  fetch step keeps it and downloads only what is missing.
@@ -119,7 +123,7 @@ if not hit:
 r = hit[0]
 cols = ["id", "folder", "displayName", "areaKm2", "downloadMB", "diskGB", "freeDiskGB",
         "minRamGB", "buildPeakGB", "approxMinutes"]
-print("\t".join([str(r[c]) for c in cols] + ["1" if r["outOfCore"] else "0"]))
+print("\t".join([str(r[c]) for c in cols] + ["1" if r["outOfCore"] else "0", r.get("builder") or "-"]))
 '
 
 if [ -z "$ID" ]; then
@@ -135,7 +139,7 @@ if ! REC="$(python3 -I -c "$PY_RECIPE" "$RECIPES" "$ID")"; then
     echo "valid ids: $VALID_IDS" >&2
     exit 2
 fi
-IFS=$'\t' read -r R_ID R_FOLDER R_NAME R_AREA R_DL_MB R_DISK_GB R_FREE_GB R_MIN_RAM R_PEAK_GB R_MINUTES R_OOC <<< "$REC"
+IFS=$'\t' read -r R_ID R_FOLDER R_NAME R_AREA R_DL_MB R_DISK_GB R_FREE_GB R_MIN_RAM R_PEAK_GB R_MINUTES R_OOC R_BUILDER <<< "$REC"
 
 if [ -n "$BUILD_DIR" ]; then
     mkdir -p "$BUILD_DIR"
@@ -240,6 +244,10 @@ labels_only() {
     exit 0
 }
 
+if [ "$LABELS" -eq 1 ] && [ "$R_BUILDER" != "-" ]; then
+    echo "$R_ID writes its label data as part of its recipe build; --labels does not apply. Run Tools/build_city.sh $R_ID." >&2
+    exit 2
+fi
 if [ "$LABELS" -eq 1 ]; then
     labels_only
 fi
@@ -387,42 +395,20 @@ command -v rsync >/dev/null || { echo "rsync is needed (it ships with macOS)" >&
 OUT_OF_CORE=0
 [ "$R_OOC" = "1" ] && OUT_OF_CORE=1
 
-run_step "1/8 Fetch the $R_FOLDER map data (network)" \
-    uv run --with overturemaps --with numpy --with shapely Tools/fetch_city.py "$R_ID" --out "$CITIES_DIR" ${OVERTURE:+--overture-release "$OVERTURE"}
-
-if [ "$OUT_OF_CORE" -eq 1 ]; then
-    run_step "2/8 Pack the city package (out of core)" \
-        env GULLFIRE_OUT_OF_CORE=1 swift run -c release gullfire-pack "$CITY_DIR"
+if [ "$R_BUILDER" != "-" ]; then
+    # A recipe with its own builder (Tools/build_nyc1976.py): it fetches its sources and runs steps 2 to 8 itself,
+    # and leaves the accepted package in $CITY_DIR. --overture-release does not apply to it.
+    [ -z "$OVERTURE" ] || echo "Note: --overture-release is not used by $R_ID; its recipe picks the Overture release."
+    run_step "Build $R_FOLDER with its recipe (network)" \
+        uv run --with overturemaps --with numpy --with shapely python -I "$ROOT/$R_BUILDER" --yes --out "$CITIES_DIR"
 else
-    run_step "2/8 Pack the city package" \
-        swift run -c release gullfire-pack "$CITY_DIR"
+    run_step "1/8 Fetch the $R_FOLDER map data (network)" \
+        uv run --with overturemaps --with numpy --with shapely Tools/fetch_city.py "$R_ID" --out "$CITIES_DIR" ${OVERTURE:+--overture-release "$OVERTURE"}
+
+    # Steps 2 to 8 are shared with the map converter (Tools/convert_city.py --build), so they live in one script.
+    STEP="steps 2 to 8 (Tools/build_steps.sh)"
+    "$ROOT/Tools/build_steps.sh" "$CITY_DIR" $([ "$OUT_OF_CORE" -eq 1 ] && echo --out-of-core)
 fi
-
-# Checked 2026-11-23 on the script's own output for all three wide maps: Scenic and River, flown for a whole
-# lap or more, pass the same gates as Chicago's (zero nudges, zero seconds outside, clearance above 50 m, bank 45 degrees at most).
-run_step "3/8 Write the Scenic route" \
-    python3 Tools/make_routes.py "$CITY_DIR"
-run_step "4/8 Write the River route" \
-    swift run -c release gullfire-pack routes "$CITY_DIR"
-
-if [ "$OUT_OF_CORE" -eq 1 ]; then
-    # Seeds 1 to 6 finish under the guard on ChicagoCity and Cook County (peak 5.6 GB, 2026-11-23).
-    run_step "5/8 Write the street routes, seeds 1 to 6 (memory guard 8 GB)" \
-        uv run --with numpy --with shapely Tools/make_street_routes.py "$CITY_DIR" --seeds 1 2 3 4 5 6 --max-gb 8
-else
-    run_step "5/8 Write the street routes, seeds 1 to 6" \
-        uv run --with numpy --with shapely Tools/make_street_routes.py "$CITY_DIR" --seeds 1 2 3 4 5 6
-fi
-
-# Steps 6 and 7 on the wide maps give the same street graph and loop marks the soaks used (2026-11-23).
-run_step "6/8 Write the street graph" \
-    uv run --with numpy --with shapely Tools/make_street_graph.py "$CITY_DIR"
-
-run_step "7/8 Mark the streets that can start a loop" \
-    swift run -c release gullfire-pack loops "$CITY_DIR"
-
-run_step "8/8 Write the label data (map.bin and labels.json)" \
-    swift run -c release gullfire-pack labels "$CITY_DIR"
 
 TOTAL_KB=$(du -sk "$CITY_DIR" | awk '{print $1}')
 RAW_KB=$(du -sk "$CITY_DIR/raw" 2>/dev/null | awk '{print $1}')

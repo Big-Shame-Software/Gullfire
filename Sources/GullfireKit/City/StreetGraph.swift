@@ -53,6 +53,39 @@ public struct StreetStretch: Codable, Sendable, Equatable {
     public var last: SIMD2<Double>? { polyline.last }
 }
 
+extension StreetStretch {
+    /// Distance from a point (east, north, metres) to this stretch's centre line: the nearest of its segments, or the point itself
+    /// for a one-point stretch. Infinity for an empty one.
+    public func distance(from p: SIMD2<Double>) -> Double {
+        let line = polyline
+        if line.count == 1 { return pointDistance(p, line[0]) }
+        guard line.count > 1 else { return .infinity }
+        var best = Double.infinity
+        for k in 1..<line.count {
+            best = min(best, segmentDistance(p, line[k - 1], line[k]))
+        }
+        return best
+    }
+}
+
+/// Distance from a point to the segment ab, in metres.
+fileprivate func segmentDistance(_ p: SIMD2<Double>, _ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double {
+    let ab = b - a
+    let lengthSquared = ab.x * ab.x + ab.y * ab.y
+    var t = 0.0
+    if lengthSquared > 0 {
+        let ap = p - a
+        t = (ap.x * ab.x + ap.y * ab.y) / lengthSquared
+    }
+    t = min(max(t, 0), 1)
+    return pointDistance(p, a + t * ab)
+}
+
+fileprivate func pointDistance(_ p: SIMD2<Double>, _ q: SIMD2<Double>) -> Double {
+    let d = p - q
+    return (d.x * d.x + d.y * d.y).squareRoot()
+}
+
 /// `streets.json` in a city package. It is optional: a package built before it existed has no such file.
 /// Only format 1 is accepted.
 public struct StreetGraph: Codable, Sendable, Equatable {

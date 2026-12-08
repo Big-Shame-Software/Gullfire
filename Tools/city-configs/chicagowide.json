@@ -1,0 +1,19 @@
+{
+  "format": "gullfire-city/1",
+  "id": "chicagowide",
+  "name": "ChicagoWide",
+  "bbox": [
+    -87.72,
+    41.848,
+    -87.6,
+    41.925
+  ],
+  "origin": [
+    -87.635,
+    41.885
+  ],
+  "note": "About 85 km2: lakefront, Cermak to Fullerton. The same origin as Chicago, so the two share a frame.",
+  "source": {
+    "adapter": "overture"
+  }
+}

@@ -20,6 +20,10 @@ enum OverlayCapture {
                         .frame(width: keys.width / ppp, height: keys.height / ppp, alignment: .topLeading)
                         .offset(x: keys.minX / ppp, y: keys.minY / ppp)
                 }
+                if model.flightPaused {
+                    PausedLabel(model: model)
+                }
+                RoutePickerView(model: model)
                 RouteListView(model: model)
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)

@@ -7,7 +7,8 @@ public struct CityEntry: Sendable, Identifiable, Equatable {
         case small, medium, large
     }
 
-    public var id: String { name }
+    /// Unique among listed packages (C5: two packages may share a manifest name, never a key).
+    public var id: String { key }
     public let directory: URL
     public let name: String
     public let origin: Manifest.Origin
@@ -21,15 +22,29 @@ public struct CityEntry: Sendable, Identifiable, Equatable {
     public let solidCount: Int
     /// Sum of solids.bin, lines.bin and obstacles.bin.
     public let sizeOnDiskBytes: Int64
-    /// Route keys present in routes/: scenic, river, then street-N by number (the order C cycles them).
+    /// Route keys the app flies, present in routes/: scenic, then river (the order C cycles them). The packaged street-N.json files
+    /// are not listed: the app does not load them.
     public let routeKeys: [String]
     public let sizeClass: SizeClass
     /// Packages over 200 km² or over 1.5 M segments draw with a 5 km draw distance by default (`DrawDistancePolicy`).
     public let usesDrawDistance: Bool
-    /// Names of the other packages whose bounding box contains this one (same origin).
+    /// Keys (`key`) of the other packages whose bounding box contains this one (same origin, not the placeholder 0,0).
     public var containedIn: [String] = []
-    /// Names of the packages inside this one.
+    /// Keys of the packages inside this one.
     public var contains: [String] = []
+    /// The per-map key (C5, D-0080): what saved plans and label switches are kept under. The package's folder name; when a
+    /// package in an earlier root has the same folder name, "<folder>#<6 hex of the resolved path>".
+    public var key: String
+    /// The key plans and switches were kept under before C5 (the manifest name), read as a fallback, read only, when it differs
+    /// from `key` and no other listed package has that manifest name. Nil otherwise.
+    public var legacyKey: String?
+    /// The package's folder name.
+    public var folderName: String { directory.lastPathComponent }
+    /// The folder with symbolic links resolved: one package reached two ways is one package.
+    public var resolvedPath: String { directory.resolvingSymlinksInPath().standardizedFileURL.path }
+    /// True when the origin is the placeholder 0,0 that mesh and game maps use (D-0058): such a map is never related to
+    /// another by position.
+    public var hasPlaceholderOrigin: Bool { abs(origin.lat) < 1e-6 && abs(origin.lon) < 1e-6 }
     /// Area divided by the smallest area in this package's family (packages linked by containment).
     public var ratioToSmallest: Double = 1
 }
@@ -40,9 +55,9 @@ public enum CityCatalog {
     public static let mediumSegments = 3_000_000
     public static let largeSegments = 20_000_000
 
-    /// Lists the packages in each root, in the order given. A name already found in an earlier root is
-    /// skipped, so the first root wins. Folders without a readable manifest, or with a missing binary
-    /// file, are not listed.
+    /// Lists the packages in each root, in the order given (C5, D-0080). One package reached twice (a root that is a link to
+    /// another, a folder that is a link) is listed once, the first time; two different packages with the same manifest name are
+    /// both listed. Folders without a readable manifest, or with a missing binary file, are not listed.
     public static func scan(roots: [URL]) -> [CityEntry] {
         var seen = Set<String>()
         var found: [CityEntry] = []
@@ -51,12 +66,50 @@ public enum CityCatalog {
                 at: root.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isDirectoryKey],
                 options: [.skipsHiddenFiles])) ?? []
             for folder in folders.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                guard let entry = describe(folder), !seen.contains(entry.name) else { continue }
-                seen.insert(entry.name)
+                guard let entry = describe(folder), !seen.contains(entry.resolvedPath) else { continue }
+                seen.insert(entry.resolvedPath)
                 found.append(entry)
             }
         }
-        return relate(found)
+        return relate(assignKeys(found))
+    }
+
+    /// The keys: the folder name, with a suffix for a later package whose folder name an earlier one already has; and the old
+    /// manifest-name key for the fallback, only for a manifest name no other listed package has.
+    static func assignKeys(_ input: [CityEntry]) -> [CityEntry] {
+        var entries = input
+        var used = Set<String>()
+        for i in entries.indices {
+            if used.contains(entries[i].key) { entries[i].key = suffixed(entries[i].key, path: entries[i].resolvedPath) }
+            used.insert(entries[i].key)
+        }
+        // The fallback only for a manifest name no other package has, and that is no package's own key (C5 review).
+        let counts = Dictionary(entries.map { ($0.name, 1) }, uniquingKeysWith: +)
+        for i in entries.indices {
+            let name = entries[i].name
+            entries[i].legacyKey = name != entries[i].key && counts[name] == 1 && !used.contains(name) ? name : nil
+        }
+        return entries
+    }
+
+    /// A package opened from outside the list (`GULLFIRE_CITY`, "Choose a map folder…") keyed by the same rules as the list: the
+    /// listed entry when it is the same package; otherwise its folder name (suffixed if a listed package has it), with the
+    /// fallback only when no listed package has its manifest name or uses that name as its key.
+    public static func identify(_ entry: CityEntry, among catalog: [CityEntry]) -> CityEntry {
+        if let listed = catalog.first(where: { $0.resolvedPath == entry.resolvedPath }) { return listed }
+        var out = entry
+        let keys = Set(catalog.map(\.key))
+        if keys.contains(out.key) { out.key = suffixed(out.key, path: out.resolvedPath) }
+        let name = out.name
+        out.legacyKey = name != out.key && !catalog.contains(where: { $0.name == name }) && !keys.contains(name) ? name : nil
+        return out
+    }
+
+    /// "<folder>#<6 hex>": the hex is FNV-1a of the resolved path, so it is the same on every launch.
+    static func suffixed(_ folder: String, path: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in path.utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        return folder + "#" + String(format: "%06x", hash & 0xFF_FFFF)
     }
 
     /// Describes one package folder from its manifest. Nil when it is not a usable package.
@@ -83,24 +136,22 @@ public enum CityCatalog {
                          extent: e, extentWidthM: width, extentHeightM: height, areaKm2: area,
                          segmentCount: manifest.segmentCount, solidCount: manifest.solidCount,
                          sizeOnDiskBytes: size, routeKeys: routeKeys(in: folder.appendingPathComponent("routes")),
-                         sizeClass: sizeClass, usesDrawDistance: DrawDistancePolicy.applies(areaKm2: area, segments: manifest.segmentCount))
+                         sizeClass: sizeClass, usesDrawDistance: DrawDistancePolicy.applies(areaKm2: area, segments: manifest.segmentCount),
+                         // The key is the real folder's name, so a package reached through a link keeps one key (C5 review).
+                         key: folder.resolvingSymlinksInPath().lastPathComponent,
+                         legacyKey: manifest.name != folder.resolvingSymlinksInPath().lastPathComponent ? manifest.name : nil)
     }
 
-    /// The route keys in a routes folder, in the order the app cycles them (mirrors App/MetalView.swift).
+    /// The route keys in a routes folder, in the order the app cycles them: scenic, river. The app loads exactly these
+    /// (App/MetalView.swift); any street-N.json beside them is left alone.
     public static func routeKeys(in routesFolder: URL) -> [String] {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: routesFolder.path)) ?? []
-        var keys: [String] = []
-        if files.contains("scenic.json") { keys.append("scenic") }
-        if files.contains("river.json") { keys.append("river") }
-        let streets = files
-            .filter { $0.hasPrefix("street-") && $0.hasSuffix(".json") && !$0.hasSuffix(".report.json") }
-            .map { String($0.dropLast(5)) }
-            .sorted { (Int($0.dropFirst(7)) ?? 0) < (Int($1.dropFirst(7)) ?? 0) }
-        return keys + streets
+        return ["scenic", "river"].filter { files.contains("\($0).json") }
     }
 
     /// Fills `contains`, `containedIn` and `ratioToSmallest`. Two packages are related when they share an
-    /// origin and one bounding box lies inside the other; a family is every package linked that way.
+    /// origin and one bounding box lies inside the other; a family is every package linked that way. A package at the
+    /// placeholder origin 0,0 is never related (C5): its box says nothing about where it is.
     static func relate(_ input: [CityEntry]) -> [CityEntry] {
         var entries = input
         var parent = Array(input.indices)
@@ -114,9 +165,10 @@ public enum CityCatalog {
         }
         for i in input.indices {
             for j in input.indices where i != j {
-                guard input[i].origin == input[j].origin, bboxContains(outer: input[j].bbox, inner: input[i].bbox) else { continue }
-                entries[i].containedIn.append(input[j].name)
-                entries[j].contains.append(input[i].name)
+                guard !input[i].hasPlaceholderOrigin, !input[j].hasPlaceholderOrigin, input[i].origin == input[j].origin,
+                      bboxContains(outer: input[j].bbox, inner: input[i].bbox) else { continue }
+                entries[i].containedIn.append(input[j].key)
+                entries[j].contains.append(input[i].key)
                 parent[find(i)] = find(j)
             }
         }

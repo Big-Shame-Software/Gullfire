@@ -92,7 +92,7 @@ struct MapsSettingsTab: View {
                 } else {
                     ForEach(model.catalog) { entry in
                         LabeledContent(model.recipes.displayName(forFolder: entry.directory.lastPathComponent)) {
-                            Text("\(CityPickerView.area(entry)), \(CityPickerView.disk(entry)) on disk")
+                            Text("\(Int(entry.areaKm2.rounded()).formatted()) km², \(ByteCountFormatter.string(fromByteCount: entry.sizeOnDiskBytes, countStyle: .file)) on disk")
                                 .foregroundStyle(.secondary)
                         }
                         // A map with no names and no kept raw data: say which command adds them (1.4 D8).
@@ -354,6 +354,12 @@ struct ViewSettingsTab: View {
 
             Section {
                 Toggle("Show key commands", isOn: $model.showKeys)
+            }
+
+            Section {
+                Toggle("Show the boundary globe", isOn: $model.showGlobe)
+            } footer: {
+                Text("Points on a globe around the map, shown as you near its edge. The edge itself turns you back either way.")
             }
 
             Section {

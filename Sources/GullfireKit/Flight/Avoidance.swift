@@ -123,3 +123,44 @@ public enum BoundaryGuard {
         return (clamp(error * 1.5, -1, 1), true)
     }
 }
+
+/// The boundary guard with a memory, so it never switches roll on and off in one step. The guard turns on as `BoundaryGuard.assess`
+/// does (inside the margin, heading outward). Once on it stays on until the aircraft has turned clearly back inward (the heading's
+/// component along the nearest edge's outward normal is below `-tuning.boundaryRelease`) or has left the margin, and its weight in
+/// the roll rises and falls over `tuning.boundaryBlendTime` seconds instead of jumping.
+public struct BoundaryGuardState: Sendable, Equatable {
+    /// True from the moment the guard triggers until the heading is clearly inward.
+    public private(set) var latched = false
+    /// 0...1: how much of the roll is the guard's.
+    public private(set) var weight = 0.0
+
+    public init() {}
+
+    /// Advances by one step. Returns the roll the guard asks for (toward the centre) and its weight; the caller blends
+    /// `roll * weight + pilotRoll * (1 - weight)`.
+    public mutating func update(_ s: FlightState, extent e: Manifest.Extent, tuning t: FlightTuning, dt: Double) -> (roll: Double, weight: Double) {
+        let centreE = (e.minEast + e.maxEast) / 2, centreN = (e.minNorth + e.maxNorth) / 2
+        let edges: [(dist: Double, nE: Double, nN: Double)] = [
+            (s.east - e.minEast, -1, 0), (e.maxEast - s.east, 1, 0),
+            (s.north - e.minNorth, 0, -1), (e.maxNorth - s.north, 0, 1),
+        ]
+        let error = wrapPi(atan2(centreE - s.east, centreN - s.north) - s.heading)
+        if let nearest = edges.min(by: { $0.dist < $1.dist }) {
+            let outward = sin(s.heading) * nearest.nE + cos(s.heading) * nearest.nN
+            let inside = nearest.dist < t.boundaryMargin
+            // Also released once the aircraft is no longer heading outward and points at the centre (within about 6 degrees):
+            // the guard's job is done. Without this, on a long thin box, where the centre can lie almost parallel to the
+            // edge, the guard would hold the roll until the aircraft had flown out of the margin.
+            let aimedHome = outward <= 0 && abs(error) < 0.1
+            if !latched {
+                if inside && outward > 0 { latched = true }
+            } else if !inside || outward < -t.boundaryRelease || aimedHome {
+                latched = false
+            }
+        }
+        let step = t.boundaryBlendTime > 0 ? dt / t.boundaryBlendTime : 1
+        let target = latched ? 1.0 : 0.0
+        weight += min(max(target - weight, -step), step)
+        return (clamp(error * 1.5, -1, 1), weight)
+    }
+}

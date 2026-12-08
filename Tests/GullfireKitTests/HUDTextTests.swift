@@ -71,14 +71,12 @@ struct HUDTextTests {
         #expect(HUDText.topLines(s, level: .flight).first?.dimmed == false)
     }
 
-    @Test("mouse and pick lines are today's strings")
-    func mouseAndPick() {
+    @Test("the mouse line is today's string")
+    func mouseLine() {
         var s = Self.cruise()
         s.mouseFlight = true
-        s.pickMode = true
-        s.pickLine = "PICK: MILWAUKEE AVE"
         let lines = HUDText.topLines(s, level: .flight).map(\.text)
-        #expect(lines == ["FLIGHT MODE MANUAL", "MOUSE ON / ESC TO RELEASE", "PICK: MILWAUKEE AVE"])
+        #expect(lines == ["FLIGHT MODE MANUAL", "MOUSE ON / ESC TO RELEASE"])
     }
 
     @Test("the performance block shows only at the full level, in today's formats")
@@ -90,17 +88,15 @@ struct HUDTextTests {
         #expect(Array(full.suffix(5)) == ["RES    2560x1440", "FPS    59.9", "WORST  16.7 ms", "GPU    2.31 ms", "MEM    312 MB"])
     }
 
-    @Test("HUD off shows the mode notice's lines only: endless, mouse, pick, notice")
+    @Test("HUD off shows the mode notice's lines only: endless, mouse, notice")
     func offLevel() {
         var s = Self.cruise()
         s.endless = "ENDLESS LOOP 1 / STATE ST"
         s.mouseFlight = true
-        s.pickMode = true
-        s.pickLine = "PICK: X"
         s.notice = "SAVED"
         s.proximityWarning = true
         s.whereLine = "NEAR X"
-        #expect(HUDText.topLines(s, level: .off).map(\.text) == ["ENDLESS LOOP 1 / STATE ST", "MOUSE ON / ESC TO RELEASE", "PICK: X", "SAVED"])
+        #expect(HUDText.topLines(s, level: .off).map(\.text) == ["ENDLESS LOOP 1 / STATE ST", "MOUSE ON / ESC TO RELEASE", "SAVED"])
         #expect(HUDText.offLines(Self.cruise()).isEmpty)
     }
 

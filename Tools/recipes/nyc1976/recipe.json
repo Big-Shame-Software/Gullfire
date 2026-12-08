@@ -1,0 +1,81 @@
+{
+ "format": "nyc1976-recipe/1",
+ "about": "Builds the NYC 1976 map on your own Mac from the publishers' current data: Tools/build_nyc1976.py. No map data is bundled except the hand-made outlines in geometry/.",
+ "package": {
+  "folder": "New York 1976",
+  "name": "New York 1976"
+ },
+ "bbox": [
+  -74.038,
+  40.694,
+  -73.967,
+  40.77
+ ],
+ "origin": [
+  -74.0025,
+  40.732
+ ],
+ "river": "Hudson River",
+ "note": "NYC 1976 · approximate. Period building recovery with current roads and water. Some later buildings may remain.",
+ "overture": {
+  "minimumRelease": "2026-11-18.0",
+  "themes": {
+   "segment": "transportation",
+   "water": "base"
+  }
+ },
+ "hudsonTrim": {
+  "clearanceM": 720
+ },
+ "acceptance": {
+  "buildingsMin": 19970,
+  "buildingsMax": 20372,
+  "landmarks": 42,
+  "riverInsetM": 600,
+  "landmarkNames": [
+   "1 New York Plaza",
+   "1 World Trade Center",
+   "2 New York Plaza",
+   "2 World Trade Center",
+   "270 Park Avenue / Union Carbide Building",
+   "500 Fifth Avenue Building",
+   "AT&T Long Lines Building, 33 Thomas Street",
+   "American Brands Building",
+   "Americana of New York",
+   "Bank of Manhattan Building",
+   "Bankers Trust Building / 130 Liberty Street",
+   "Burlington House",
+   "Celanese Building",
+   "Chanin Building",
+   "Chrysler Building",
+   "Empire State Building",
+   "Equitable Life Assurance Society",
+   "Exxon Building",
+   "General Electric Building",
+   "I.T.T. American Building",
+   "International Building",
+   "J. C. Penney Building",
+   "J.P. Stevens Company Tower",
+   "Lefcourt Colonial Building",
+   "Lincoln Building",
+   "McGraw Hill Building",
+   "Municipal Building",
+   "Navarre Building",
+   "Nelson Tower",
+   "Olympic Tower",
+   "One Astor Plaza",
+   "One Chase Manhattan Plaza",
+   "One Penn Plaza",
+   "Pan Am Building",
+   "RCA Building",
+   "Secretariat Building",
+   "Socony-Mobil Building",
+   "Solow Building",
+   "Sperry & Hutchinson Building",
+   "Sperry Rand Building",
+   "Time & Life Building",
+   "Woolworth Building"
+  ]
+ },
+ "attribution": "© OpenStreetMap contributors, Overture Maps Foundation. Road data from TomTom (ODbL-1.0). NYC Open Data · Office of Technology and Innovation (OTI) · Building Footprints, portal update {city_date}, filtered for the 1976 reconstruction. Historical Building Footprints: NYC Open Data · Office of Technology and Innovation (OTI). Map data courtesy of OpenHistoricalMap, in the public domain unless otherwise noted (CC0-1.0)."
+}

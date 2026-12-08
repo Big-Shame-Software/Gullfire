@@ -141,52 +141,6 @@ struct EndlessFlightTests {
         #expect(f.loopNumber == before + 12, "a failed pick should advance the loop number by 12")
     }
 
-    /// A click's candidates are tried in order: a street that cannot start a loop falls through to a later one that can.
-    @Test(arguments: EnginePackages.dirs) func firstLoopTryingFallsThroughToALaterStreet(dir: URL) throws {
-        let base = try Self.flight(dir, seed: 3)
-        let graph = try #require(try StreetGraph.load(from: dir))
-        // The first stretch (forward) that cannot start a loop alone. Skipped when every stretch can.
-        var failing: (id: String, reversed: Bool)?
-        for stretch in graph.stretches {
-            var solo = base
-            if solo.firstLoop(startingWith: stretch.id, reversed: false) == nil {
-                failing = (id: stretch.id, reversed: false)
-                break
-            }
-        }
-        guard let failing else { return }
-        // The state after the failing candidate, as firstLoop(trying:) leaves it before the next one.
-        var afterFailing = base
-        _ = afterFailing.firstLoop(startingWith: failing.id, reversed: failing.reversed)
-        var working: (id: String, reversed: Bool)?
-        for stretch in graph.stretches where stretch.id != failing.id {
-            var attempt = afterFailing
-            if attempt.firstLoop(startingWith: stretch.id, reversed: false) != nil {
-                working = (id: stretch.id, reversed: false)
-                break
-            }
-        }
-        guard let working else { return }
-
-        var f = base
-        let made = f.firstLoop(trying: [failing, working])
-        let loop = try #require(made)
-        #expect(loop.usedIndex == 1)
-        #expect(loop.plan.stretches[0].stretch.id == working.id)
-        #expect(loop.plan.stretches[0].reversed == working.reversed)
-        #expect(loop.route.name == "Endless \(f.loopNumber)")
-        let city = try CityPackage.open(directory: dir)
-        let js = JoinSettings.standard(for: city.manifest)
-        #expect(RouteChecker.check(loop.plan, obstacles: city, joinSettings: js).isEmpty)
-
-        var alone = base
-        let aloneLoop = alone.firstLoop(trying: [failing])
-        #expect(aloneLoop == nil)
-        var none = base
-        let noneLoop = none.firstLoop(trying: [])
-        #expect(noneLoop == nil)
-    }
-
     @Test(arguments: EnginePackages.dirs) func nextLoopAfterStartsWithTheOldSecondStretch(dir: URL) throws {
         let city = try CityPackage.open(directory: dir)
         let js = JoinSettings.standard(for: city.manifest)

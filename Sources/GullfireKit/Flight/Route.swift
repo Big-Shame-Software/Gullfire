@@ -48,22 +48,48 @@ public struct Route: Sendable {
     public let spacing: Double
     /// The waypoints the route was built from.
     public let waypoints: [Waypoint]
+    /// True for a loop (every route made by `init(file:)`); false for an open route made by `init(openFile:)`, which starts at
+    /// its first waypoint and ends at its last: nothing in it wraps (`wrap`, `nearestIndex`).
+    public let closed: Bool
 
     public var count: Int { samples.count }
-    public var length: Double { Double(samples.count) * spacing }
+    /// The length of the loop, or of the open route from its first sample to its last.
+    public var length: Double { closed ? Double(samples.count) * spacing : Double(max(0, samples.count - 1)) * spacing }
 
     public init(file: RouteFile, spacing: Double = 10) {
         name = file.name
         self.spacing = spacing
         waypoints = file.waypoints
+        closed = true
         samples = Route.build(file.waypoints, spacing: spacing, arcAltitude: Route.interpolatesAltitudeByArc(name))
+    }
+
+    /// An open route through the waypoints, in order: a Catmull-Rom spline from the first to the last, ending there (no
+    /// closing leg, no wrap). Altitude and speed go with the arc length. `file.closed` is not read: the route files' `closed`
+    /// flag has never changed how `init(file:)` builds (one test builds a `closed: false` file as a loop), so a flight plan is
+    /// asked for as open here, by the caller. Needs two waypoints.
+    public init(openFile file: RouteFile, spacing: Double = 10) {
+        name = file.name
+        self.spacing = spacing
+        waypoints = file.waypoints
+        closed = false
+        samples = Route.buildOpen(file.waypoints, spacing: spacing)
+    }
+
+    /// A sample index brought into the route: wrapped round a loop, or held at the first and last sample of an open route.
+    @inline(__always)
+    public func wrap(_ index: Int) -> Int {
+        if closed { return ((index % samples.count) + samples.count) % samples.count }
+        return min(max(index, 0), samples.count - 1)
     }
 
     /// The route as the autopilot flies it: the same path with the altitude profile raised, never lowered, so that the avoidance
     /// layer stays quiet along it (`ProfileRepair`) and its corners are rounded for the vertical acceleration of the aircraft
     /// flying it (`ProfileSmoother`). Costs a fraction of a second; do it once per route, off the main thread for a new loop.
     public func prepared(obstacles: ObstacleSource) -> Route {
-        Route(file: RouteFile(name: name, closed: true, waypoints: ProfileSmoother.smooth(waypoints: ProfileRepair.raise(waypoints: waypoints, obstacles: obstacles))), spacing: spacing)
+        // An open route (a flight plan) is made with its profile already planned; there is no loop to repair.
+        guard closed else { return self }
+        return Route(file: RouteFile(name: name, closed: true, waypoints: ProfileSmoother.smooth(waypoints: ProfileRepair.raise(waypoints: waypoints, obstacles: obstacles))), spacing: spacing)
     }
 
     public static func load(_ url: URL) throws -> Route {
@@ -89,12 +115,18 @@ public struct Route: Sendable {
         var bestD = Double.infinity
         let range: Range<Int>
         if let hint, count > 0 {
-            range = (hint - window)..<(hint + window)
+            if closed {
+                range = (hint - window)..<(hint + window)
+            } else {
+                // An open route has no samples beyond its ends: the window is cut there instead of wrapping.
+                let lo = min(max(hint - window, 0), count - 1)
+                range = lo..<min(count, max(hint + window, lo + 1))
+            }
         } else {
             range = 0..<count
         }
         for raw in range {
-            let i = ((raw % count) + count) % count
+            let i = closed ? ((raw % count) + count) % count : raw
             let s = samples[i]
             let d = (s.east - east) * (s.east - east) + (s.north - north) * (s.north - north)
             if d < bestD {
@@ -176,6 +208,82 @@ public struct Route: Sendable {
                              a.tangentEast * b.tangentEast + a.tangentNorth * b.tangentNorth)
             let arc = 2 * spacing
             out[i].radius = abs(turn) > 1e-6 ? min(1e6, arc / abs(turn)) : 1e6
+        }
+        return out
+    }
+
+    /// The open-route twin of `build`: the spline runs from the first waypoint to the last, the end waypoints take a mirrored
+    /// ghost neighbour for their tangent, the last sample is the last waypoint itself, and the tangents there are one-sided.
+    static func buildOpen(_ wp: [Waypoint], spacing: Double) -> [Sample] {
+        let n = wp.count
+        guard n >= 2 else { return [] }
+        func ghost(_ a: Waypoint, _ b: Waypoint) -> Waypoint {
+            Waypoint(east: 2 * a.east - b.east, north: 2 * a.north - b.north, alt: a.alt, speedKt: a.speedKt)
+        }
+        var dense: [(e: Double, n: Double, alt: Double, spd: Double)] = []
+        for i in 0..<(n - 1) {
+            let p1 = wp[i], p2 = wp[i + 1]
+            let p0 = i > 0 ? wp[i - 1] : ghost(p1, p2)
+            let p3 = i + 2 < n ? wp[i + 2] : ghost(p2, p1)
+            let chord = ((p2.east - p1.east) * (p2.east - p1.east) + (p2.north - p1.north) * (p2.north - p1.north)).squareRoot()
+            let perSegment = min(200, max(8, Int(chord / 2)))
+            var pts: [(e: Double, n: Double)] = []
+            pts.reserveCapacity(perSegment + 1)
+            for k in 0...perSegment { pts.append(catmullRom(p0, p1, p2, p3, Double(k) / Double(perSegment))) }
+            var arc = [0.0]
+            for k in 1...perSegment {
+                let a = pts[k - 1], b = pts[k]
+                arc.append(arc[k - 1] + ((b.e - a.e) * (b.e - a.e) + (b.n - a.n) * (b.n - a.n)).squareRoot())
+            }
+            let segmentLength = arc[perSegment]
+            for k in 0..<perSegment {
+                let u = segmentLength > 0 ? arc[k] / segmentLength : Double(k) / Double(perSegment)
+                dense.append((pts[k].e, pts[k].n, p1.alt + (p2.alt - p1.alt) * u,
+                              (p1.speedKt + (p2.speedKt - p1.speedKt) * u) * FlightTuning.knotsToMetresPerSecond))
+            }
+        }
+        let last = wp[n - 1]
+        dense.append((last.east, last.north, last.alt, last.speedKt * FlightTuning.knotsToMetresPerSecond))
+        var cum = [0.0]
+        for i in 1..<dense.count {
+            let a = dense[i - 1], b = dense[i]
+            cum.append(cum[i - 1] + ((b.e - a.e) * (b.e - a.e) + (b.n - a.n) * (b.n - a.n)).squareRoot())
+        }
+        let total = cum.last ?? 0
+        let count = Int(total / spacing) + 1
+        var out: [Sample] = []
+        out.reserveCapacity(count + 1)
+        var j = 0
+        for k in 0..<count {
+            let s = Double(k) * spacing
+            while j < dense.count - 2 && cum[j + 1] < s { j += 1 }
+            let a = dense[j], b = dense[j + 1]
+            let seg = cum[j + 1] - cum[j]
+            let f = seg > 0 ? min(1, (s - cum[j]) / seg) : 0
+            out.append(Sample(east: a.e + (b.e - a.e) * f, north: a.n + (b.n - a.n) * f,
+                              altitude: a.alt + (b.alt - a.alt) * f, speed: a.spd + (b.spd - a.spd) * f,
+                              tangentEast: 0, tangentNorth: 0, radius: 1e6))
+        }
+        // The route ends exactly on its last waypoint (the samples above stop short of it by up to one spacing).
+        if total - Double(count - 1) * spacing > 0.5, let d = dense.last {
+            out.append(Sample(east: d.e, north: d.n, altitude: d.alt, speed: d.spd, tangentEast: 0, tangentNorth: 0, radius: 1e6))
+        }
+        let m = out.count
+        guard m >= 2 else { return out }
+        for i in 0..<m {
+            let prev = out[max(i - 1, 0)], next = out[min(i + 1, m - 1)]
+            let te = next.east - prev.east, tn = next.north - prev.north
+            let len = (te * te + tn * tn).squareRoot()
+            out[i].tangentEast = len > 0 ? te / len : 0
+            out[i].tangentNorth = len > 0 ? tn / len : 0
+        }
+        if m >= 3 {
+            for i in 1..<(m - 1) {
+                let a = out[i - 1], b = out[i + 1]
+                let turn = atan2(a.tangentEast * b.tangentNorth - a.tangentNorth * b.tangentEast,
+                                 a.tangentEast * b.tangentEast + a.tangentNorth * b.tangentNorth)
+                out[i].radius = abs(turn) > 1e-6 ? min(1e6, 2 * spacing / abs(turn)) : 1e6
+            }
         }
         return out
     }

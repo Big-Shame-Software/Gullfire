@@ -25,7 +25,7 @@ public struct OverlayLayout: Sendable, Equatable {
 
     /// The layout. `topLeft`, `keys` and `route` are sizes in pixels; `keys` and `route` are nil when they are not shown.
     public static func make(drawable: CGSize, scale: Double, topLeft: CGSize, keys: CGSize?, route: CGSize?,
-                            mapOn: Bool) -> OverlayLayout {
+                            mapOn: Bool, mapSize: CornerMapSize = .small) -> OverlayLayout {
         let W = drawable.width, H = drawable.height
         let gap = (gapPt * scale).rounded(.down)
         let inset = (insetPt * scale).rounded(.down)
@@ -35,7 +35,7 @@ public struct OverlayLayout: Sendable, Equatable {
 
         let topRect = CGRect(x: inset, y: inset, width: topLeft.width, height: topLeft.height)
 
-        let mapRect: CGRect? = mapOn ? CornerMapLayout.rect(drawable: drawable, scale: scale) : nil
+        let mapRect: CGRect? = mapOn ? CornerMapLayout.rect(drawable: drawable, scale: scale, size: mapSize) : nil
 
         // Key list: bottom left, its bottom gap above the strip, its top below the top-left block where they share columns.
         var keysRect: CGRect?
@@ -68,11 +68,13 @@ public struct OverlayLayout: Sendable, Equatable {
                 let height = max(0, bottom - top)
                 return CGRect(x: x, y: bottom - height, width: route.width, height: height)
             }
-            var rect = place([keysRect, mapRect].compactMap { $0 })
+            // The full map lies under everything (M2b): the route list sits over it, as the HUD's text does.
+            let mapObstacle = mapSize == .full ? nil : mapRect
+            var rect = place([keysRect, mapObstacle].compactMap { $0 })
             // In a window too short for both, the route list (shown for a few seconds after C) wins: the key list is
             // hidden while it shows, rather than the route list getting no room.
             if rect.height < route.height, keysRect != nil {
-                let without = place([mapRect].compactMap { $0 })
+                let without = place([mapObstacle].compactMap { $0 })
                 if without.height > rect.height {
                     rect = without
                     keysRect = nil

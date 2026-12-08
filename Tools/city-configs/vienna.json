@@ -1,0 +1,20 @@
+{
+  "format": "gullfire-city/1",
+  "id": "vienna",
+  "name": "Vienna",
+  "bbox": [
+    16.3396,
+    48.1788,
+    16.4204,
+    48.2512
+  ],
+  "origin": [
+    16.38,
+    48.215
+  ],
+  "river": "Donaukanal",
+  "note": "6 x 8 km about the origin. The Donaukanal runs along the old centre. It arrives as two chains with a gap of about 60 m at the Wien junction, so the path is joined by name (see river_path). No recipe.",
+  "source": {
+    "adapter": "overture"
+  }
+}

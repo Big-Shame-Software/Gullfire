@@ -3,7 +3,8 @@ import Foundation
 import simd
 
 // The place names on the near view (1.4 suburb names, D-0008): one name per place with a ring in the window, centred
-// 150 m inside the place next to its border, on a black plate. Pure layout: the Metal text is drawn by the renderer.
+// 150 m inside the place next to its border, on a black plate. And on the big map's whole view with borders (1.5, C2):
+// one name per place that fits, biggest first, at the place's centre. Pure layout: the Metal text is drawn by the renderer.
 
 /// A name placed on the near map: its upper-cased text, the anchor (the plate's centre), the text's top left and the
 /// plate (the text box grown by the padding), all in drawable pixels.
@@ -12,6 +13,32 @@ public struct PlacedName: Equatable, Sendable {
     public var centre: CGPoint
     public var textOrigin: CGPoint
     public var plate: CGRect
+    /// A district (a neighbourhood inside the home place, C2 round 2), drawn smaller and dimmer than a town's name.
+    public var isDistrict = false
+}
+
+/// A district of the home place, for the whole map's names: a `macrohood` area of `labels.json` whose point lies inside the
+/// home place (Chicago's community areas, for example).
+public struct DistrictPoint: Equatable, Sendable {
+    public var name: String
+    public var point: SIMD2<Double>
+
+    public init(name: String, point: SIMD2<Double>) {
+        self.name = name
+        self.point = point
+    }
+
+    /// The districts of a package's labels: its macrohood areas whose point lies inside the home place. Empty when there is
+    /// no home place or it has no outline.
+    public static func of(_ labels: Labels) -> [DistrictPoint] {
+        guard let home = labels.home, let place = labels.places.first(where: { $0.name == home }) else { return [] }
+        let shape = PlaceShape(place)
+        return labels.areas.compactMap { area in
+            let p = SIMD2(area.e, area.n)
+            guard area.kind == "macrohood", PlaceIndex.evenOdd(p, rings: shape.rings) else { return nil }
+            return DistrictPoint(name: area.name, point: p)
+        }
+    }
 }
 
 public enum PlaceNames {
@@ -20,6 +47,9 @@ public enum PlaceNames {
     /// The text's size and the plate's padding, in points at scale 1 (pixels are these times the map's scale).
     public static let textPt = 13.0
     public static let platePt = 4.0
+    /// A district's name on the whole map: smaller than a town's (and drawn dimmer), so the two kinds differ by size and
+    /// brightness, not by colour.
+    public static let districtTextPt = 11.0
 
     /// Candidate anchors are taken every `candidateSpacingM` of arc length along the ring nearest the reference, out to
     /// `candidateReachM` each way (so at most 41 per place: the nearest point and 20 each way).
@@ -124,6 +154,109 @@ public enum PlaceNames {
             }
         }
         return placed
+    }
+
+    // MARK: The whole map's names (1.5, C2)
+
+    /// The anchor of a place on the whole map, and its size for the order: the area-weighted centre of its biggest ring when
+    /// that lies inside the place, else the nearest candidate to it (150 m inside the border, see `candidates`). The area is the
+    /// biggest ring's, in square metres. Nil for a place with no ring.
+    public static func wholeAnchor(of place: PlaceShape) -> (point: SIMD2<Double>, area: Double)? {
+        var best: (ring: [SIMD2<Double>], area: Double, centre: SIMD2<Double>)?
+        for ring in place.rings where ring.count >= 3 {
+            var twice = 0.0, cx = 0.0, cy = 0.0
+            for i in 0..<ring.count {
+                let a = ring[i], b = ring[(i + 1) % ring.count]
+                let cross = a.x * b.y - b.x * a.y
+                twice += cross
+                cx += (a.x + b.x) * cross
+                cy += (a.y + b.y) * cross
+            }
+            let area = abs(twice) / 2
+            guard area > 0, area > (best?.area ?? 0) else { continue }
+            best = (ring, area, SIMD2(cx, cy) / (3 * twice))
+        }
+        guard let best else { return nil }
+        if PlaceIndex.evenOdd(best.centre, rings: place.rings) { return (best.centre, best.area) }
+        let xs = best.ring.map(\.x), ys = best.ring.map(\.y)
+        let box = MapBox(minEast: xs.min()!, maxEast: xs.max()!, minNorth: ys.min()!, maxNorth: ys.max()!)
+        guard let near = anchor(of: place, window: box, reference: best.centre) else { return nil }
+        return (near.point, best.area)
+    }
+
+    /// The names that fit on the whole map. Places are taken biggest first (by `wholeAnchor`'s area), so the big towns win
+    /// and the small ones are thinned out. A place is left out when its anchor's plate is not wholly in `rect`, when the place
+    /// covers less of the map than its plate does (the name would sit mostly over its neighbours), or when the plate meets a
+    /// name already placed. The aircraft's marker and the plan's rings move every frame, so the caller drops the names under
+    /// them then (`hidden(_:by:)`), as the near view does.
+    ///
+    /// Then the home place's districts, in the space the towns left: those with the most room first (the farthest from their
+    /// nearest neighbouring district, since a district comes as a point with no outline), each at its point, kept when its
+    /// plate is wholly in `rect` and meets no name already placed. The home place's own name is no obstacle to them: it is
+    /// dropped when at least one district is placed, and kept when none fits. A district never moves or drops a town.
+    public static func wholeLayout(index: PlaceIndex, window: MapBox, projection: CornerMapProjection, rect: CGRect,
+                                   metrics: TextMetrics, padding: Double, districts: [DistrictPoint] = [], home: String? = nil,
+                                   districtMetrics: TextMetrics? = nil) -> [PlacedName] {
+        let ppm = projection.pixelsPerMetre
+        var places: [(index: Int, point: SIMD2<Double>, area: Double)] = []
+        let middle = SIMD2(window.minEast + (window.maxEast - window.minEast) / 2, window.minNorth + (window.maxNorth - window.minNorth) / 2)
+        for i in index.places(overlapping: window) {
+            let place = index.places[i]
+            guard let a = wholeAnchor(of: place) else { continue }
+            // A place whose centre is off the map (a big place the map is a corner of): 150 m inside its border within the
+            // map, nearest that centre; or the map's middle when the place covers it and no border is on the map.
+            if inside(a.point, window) {
+                places.append((i, a.point, a.area))
+            } else if let near = anchor(of: place, window: window, reference: a.point) {
+                places.append((i, near.point, a.area))
+            } else if PlaceIndex.evenOdd(middle, rings: place.rings) {
+                places.append((i, middle, a.area))
+            }
+        }
+        places.sort { ($0.area, -$0.index) > ($1.area, -$1.index) }
+        var placed: [PlacedName] = []
+        for entry in places {
+            let text = index.places[entry.index].name.uppercased()
+            let width = TextLayout.width(text, metrics: metrics)
+            let height = metrics.lineHeight
+            let centre = projection.point(east: entry.point.x, north: entry.point.y)
+            let origin = CGPoint(x: centre.x - width / 2, y: centre.y - height / 2)
+            let plate = CGRect(x: origin.x - padding, y: origin.y - padding, width: width + 2 * padding, height: height + 2 * padding)
+            guard rect.contains(plate) else { continue }
+            guard entry.area * ppm * ppm >= Double(plate.width * plate.height) else { continue }
+            guard !placed.contains(where: { $0.plate.intersects(plate) }) else { continue }
+            placed.append(PlacedName(text: text, centre: centre, textOrigin: origin, plate: plate))
+        }
+        guard !districts.isEmpty else { return placed }
+        let homeText = home?.uppercased()
+        let towns = placed.filter { $0.text != homeText }
+        let dm = districtMetrics ?? metrics
+        // The room round each district: the distance to its nearest neighbour.
+        let room = districts.map { d in
+            districts.lazy.filter { $0 != d }.map { simd_distance($0.point, d.point) }.min() ?? .infinity
+        }
+        let order = districts.indices.sorted { (room[$0], districts[$1].name) > (room[$1], districts[$0].name) }
+        var placedDistricts: [PlacedName] = []
+        for k in order {
+            let d = districts[k]
+            guard inside(d.point, window) else { continue }
+            let text = d.name.uppercased()
+            let width = TextLayout.width(text, metrics: dm)
+            let centre = projection.point(east: d.point.x, north: d.point.y)
+            let origin = CGPoint(x: centre.x - width / 2, y: centre.y - dm.lineHeight / 2)
+            let plate = CGRect(x: origin.x - padding, y: origin.y - padding, width: width + 2 * padding,
+                               height: dm.lineHeight + 2 * padding)
+            guard rect.contains(plate) else { continue }
+            guard !towns.contains(where: { $0.plate.intersects(plate) }),
+                  !placedDistricts.contains(where: { $0.plate.intersects(plate) }) else { continue }
+            placedDistricts.append(PlacedName(text: text, centre: centre, textOrigin: origin, plate: plate, isDistrict: true))
+        }
+        return placedDistricts.isEmpty ? placed : towns + placedDistricts
+    }
+
+    /// Whether a placed name is hidden this frame: its plate meets one of `marks` (the aircraft's marker, the plan's rings).
+    public static func hidden(_ name: PlacedName, by marks: [CGRect]) -> Bool {
+        marks.contains { name.plate.intersects($0) }
     }
 
     /// True when a ring has a vertex in `box` or an edge that crosses it (Liang-Barsky clip per edge).

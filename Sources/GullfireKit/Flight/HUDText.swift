@@ -33,8 +33,6 @@ public struct HUDTextState: Sendable, Equatable {
     public var latitude = 0.0
     public var longitude = 0.0
     public var mouseFlight = false
-    public var pickMode = false
-    public var pickLine = ""
     public var proximityWarning = false
     public var boundaryWarning = false
     public var notice: String?
@@ -86,16 +84,14 @@ public enum HUDText {
         var lines: [String] = []
         if !s.endless.isEmpty { lines.append(s.endless) }
         if s.mouseFlight { lines.append("MOUSE ON / ESC TO RELEASE") }
-        if s.pickMode { lines.append(s.pickLine) }
         if let notice = s.notice { lines.append(notice) }
         return lines
     }
 
-    /// The mouse and pick lines.
+    /// The mouse line.
     static func modeLines(_ s: HUDTextState) -> [String] {
         var lines: [String] = []
         if s.mouseFlight { lines.append("MOUSE ON / ESC TO RELEASE") }
-        if s.pickMode { lines.append(s.pickLine) }
         return lines
     }
 

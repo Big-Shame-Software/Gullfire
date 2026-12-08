@@ -24,6 +24,18 @@ struct Uniforms {
     var eye: SIMD3<Float> = .zero
 }
 
+/// The boundary globe's uniforms (B1): the shader's `GU`. Same layout rules as `Uniforms`.
+struct GlobeUniforms {
+    var vp: simd_float4x4
+    var viewport: SIMD2<Float>
+    var radiusPx: Float
+    var fadeStart: Float
+    var color: SIMD4<Float>
+    var fadeFull: Float
+    var nearest: Float
+    var eye: SIMD3<Float>
+}
+
 /// The latest completed frame's GPU time and any GPU error. Written by Metal's feedback thread,
 /// read on the caller's thread. This class is the only state shared across threads.
 private final class GPUStats: @unchecked Sendable {
@@ -60,10 +72,9 @@ private final class FrameSlot {
     let aircraftUniforms: [MTLBuffer]
     let aircraftSolidTable: MTL4ArgumentTable
     let aircraftLineTable: MTL4ArgumentTable
-    /// The line overlays (Renderer.overlays): one segment buffer, uniform buffer and table each, filled by the renderer.
-    var overlayBuffers: [MTLBuffer] = []
-    var overlayUniforms: [MTLBuffer] = []
-    var overlayTables: [MTL4ArgumentTable] = []
+    /// The boundary globe (B1): its uniforms and table, the table's points bound by `loadGlobe`.
+    var globeUniforms: MTLBuffer?
+    var globeTable: MTL4ArgumentTable?
 
     init(allocator: MTL4CommandAllocator, commandBuffer: MTL4CommandBuffer, uniforms: [MTLBuffer],
          solidTable: MTL4ArgumentTable, lineTables: [MTL4ArgumentTable],
@@ -76,26 +87,6 @@ private final class FrameSlot {
         self.aircraftUniforms = aircraftUniforms
         self.aircraftSolidTable = aircraftSolidTable
         self.aircraftLineTable = aircraftLineTable
-    }
-}
-
-/// A set of extra line segments drawn over the city, in render space (x east, y altitude, z minus north), six floats per
-/// segment. They are depth-tested against the buildings and drawn after the city's lines. Used for the street picker.
-public struct LineOverlay: Sendable, Equatable {
-    /// Six floats per segment: ax, ay, az, bx, by, bz.
-    public var segments: [Float]
-    /// Line width in pixels at 1440 lines of height (scaled with the window like the city's lines).
-    public var widthPx: Float
-    /// The line colour (the same in every palette).
-    public var color: SIMD3<Float>
-    /// 0 to 1 brightness of the line.
-    public var brightness: Float
-
-    public init(segments: [Float], widthPx: Float, color: SIMD3<Float> = BrandHex.rgb(BrandHex.sunshineYellow), brightness: Float = 1) {
-        self.segments = segments
-        self.widthPx = widthPx
-        self.color = color
-        self.brightness = brightness
     }
 }
 
@@ -124,6 +115,7 @@ public final class Renderer {
     private let queue: MTL4CommandQueue
     private let solidPipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
+    private let pointPipeline: MTLRenderPipelineState
     private let depthWrite: MTLDepthStencilState
     private let depthRead: MTLDepthStencilState
     private let solidBuffer: MTLBuffer
@@ -146,6 +138,38 @@ public final class Renderer {
         get { corner.mode }
         set { corner.mode = newValue }
     }
+    /// The corner map's size: 1.4's small corner, the big one, or full (Shift-Tab).
+    public var mapSize: CornerMapSize {
+        get { corner.size }
+        set { corner.size = newValue }
+    }
+    /// A panel over the map this frame (the L panel), in drawable pixels: the map's names under it are left out. Nil for none.
+    public var mapCovered: CGRect? {
+        get { corner.covered }
+        set { corner.covered = newValue }
+    }
+    /// The label switches the corner map draws by (L1): town and district names, borders. Set by the app.
+    public var mapLabels: LabelSwitches {
+        get { corner.labels }
+        set { corner.labels = newValue }
+    }
+    /// True while the map is on at full size: the frame is drawn in two passes, the scene into this slot's frame texture, then that
+    /// frame dimmed behind the map and shrunk into the preview (M2b).
+    public var drawsFullMap: Bool { corner.mode.isOn && corner.size == .full }
+    /// Where the full map's preview is drawn in the last prepared frame, for a click (nil unless the map is at full size).
+    public var mapPreview: FullMapPreview? { drawsFullMap ? corner.preview : nil }
+    /// The paused flight's frame at full size, one per frame slot (as the map's textures are), so a frame never resolves into
+    /// a texture an earlier frame in flight is still sampling. Made at the first full frame; private storage.
+    private var previewTextures: [MTLTexture?] = Array(repeating: nil, count: Renderer.framesInFlight)
+    /// Frame textures no longer drawn into (full has ended, or the size changed), with the frame number at which they
+    /// were retired. They leave the residency set once every frame that could have used them has finished.
+    private var retiredPreviews: [(texture: MTLTexture, at: Int)] = []
+    /// Frame textures held now, drawn into or waiting for release (tests).
+    var fullFrameTexturesHeld: Int { previewTextures.compactMap { $0 }.count + retiredPreviews.count }
+    /// Frames rendered so far, for retiring the frame textures.
+    private var frameNumber = 0
+    /// Frames since the last one drawn at full size.
+    private var framesSinceFull = 0
     /// Takes the corner map's roads from a package whose map.bin was written after launch (automatic names, 1.4 D8).
     public func reloadCornerRoads(city: CityPackage) throws {
         guard let map = try city.mapRoads() else { return }
@@ -156,6 +180,16 @@ public final class Renderer {
     public var mapRoute: Route?
     /// The aircraft the corner map marks, set by the app every frame. Independent of the 3D aircraft's visibility.
     public var mapAircraft: AircraftPose?
+    /// The click-to-fly plan's points (east, north, metres) the corner map marks with numbered rings and joins with dashed
+    /// legs from the aircraft, set by the app every frame. Empty draws nothing.
+    public var mapPlan: CornerMapPlan.Draw {
+        get { corner.plan }
+        set { corner.plan = newValue }
+    }
+    /// Where the corner map was drawn in the last frame, for a click: nil while the map is off or before its first frame.
+    public var mapPickGeometry: (projection: CornerMapProjection, rect: CGRect, scale: Double)? {
+        CornerMapPick.takesClicks(mode: corner.mode, size: corner.size) ? corner.pickGeometry : nil
+    }
     /// Map texture builds so far, the main-thread encode time of the last one, and the time from the map being asked
     /// for to its first texture (measurement only).
     public var mapStats: (builds: Int, encodeMs: Double, readyMs: Double?) {
@@ -175,14 +209,16 @@ public final class Renderer {
     public var culling = true
     /// The aircraft to draw this frame (set each frame by the app; nil draws none). Needs `loadAircraft` first.
     public var aircraft: AircraftPose?
-    /// Extra line layers to draw this frame (set each frame by the app; at most `maxOverlays`, each at most `overlayCapacity` segments, the rest are dropped).
-    public var overlays: [LineOverlay] = []
-    public static let maxOverlays = 3
-    public static let overlayCapacity = 40_000
     private var aircraftSolids: MTLBuffer?
     private var aircraftLines: MTLBuffer?
     private var aircraftTriangleCount = 0
     private var aircraftSegmentCount = 0
+    /// The boundary globe (B1): set once per package by `loadGlobe`. Drawn only while `showsGlobe` is true; off encodes nothing,
+    /// so the frame is exactly what it was before the globe existed.
+    public private(set) var globe: BoundaryGlobe?
+    public var showsGlobe = false
+    private var globePoints: MTLBuffer?
+    private var globePointCount = 0
     /// Distant tiles draw less (LevelOfDetail.swift). Nil draws every tile in full, as today. Applies
     /// only on the tiled path; a package without tiles ignores it.
     public var levelOfDetail: LevelOfDetail? = nil
@@ -282,6 +318,7 @@ public final class Renderer {
         }
         solidPipeline = try pipeline("solidV", "solidF", blendLines: false)
         linePipeline = try pipeline("lineV", "lineF", blendLines: true)
+        pointPipeline = try pipeline("pointV", "pointF", blendLines: true)
         milestones.append(("pipelines built", CACurrentMediaTime()))
         checkpoint("pipelines built")
         let residencySet = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
@@ -345,18 +382,13 @@ public final class Renderer {
             let slot = FrameSlot(allocator: allocator, commandBuffer: commandBuffer, uniforms: uniforms,
                                  solidTable: solidTable, lineTables: lineTables, aircraftUniforms: aircraftUniforms,
                                  aircraftSolidTable: aircraftSolidTable, aircraftLineTable: aircraftLineTable)
-            for _ in 0..<Renderer.maxOverlays {
-                guard let segmentBuffer = device.makeBuffer(length: Renderer.overlayCapacity * 24, options: .storageModeShared),
-                      let uniformBuffer = device.makeBuffer(length: MemoryLayout<Uniforms>.stride, options: .storageModeShared) else {
-                    throw RenderError.gpu("could not create an overlay buffer")
-                }
-                let table = try device.makeArgumentTable(descriptor: tableDescriptor)
-                table.setAddress(segmentBuffer.gpuAddress, index: 0)
-                table.setAddress(uniformBuffer.gpuAddress, index: 1)
-                slot.overlayBuffers.append(segmentBuffer)
-                slot.overlayUniforms.append(uniformBuffer)
-                slot.overlayTables.append(table)
+            guard let globeUniforms = device.makeBuffer(length: MemoryLayout<GlobeUniforms>.stride, options: .storageModeShared) else {
+                throw RenderError.gpu("could not create the globe's uniform buffer")
             }
+            let globeTable = try device.makeArgumentTable(descriptor: tableDescriptor)
+            globeTable.setAddress(globeUniforms.gpuAddress, index: 1)
+            slot.globeUniforms = globeUniforms
+            slot.globeTable = globeTable
             built.append(slot)
         }
         slots = built
@@ -365,7 +397,10 @@ public final class Renderer {
         target = try OffscreenTarget(device: device, width: width, height: height, makeResolve: offscreen)
 
         var allocations: [MTLAllocation] = [solidBuffer, lineBuffer]
-        for slot in built { allocations += slot.uniforms + slot.aircraftUniforms + slot.overlayBuffers + slot.overlayUniforms }
+        for slot in built {
+            allocations += slot.uniforms + slot.aircraftUniforms
+            if let globeUniforms = slot.globeUniforms { allocations.append(globeUniforms) }
+        }
         residencySet.addAllocations(allocations + target.allocations + corner.allocations + text.allocations)
         residencySet.commit()
         queue.addResidencySet(residencySet)
@@ -395,6 +430,24 @@ public final class Renderer {
         residency.commit()
     }
 
+    /// Loads the boundary globe's points into a buffer of their own and makes it resident (B1). Call once per package, before
+    /// the first frame with `showsGlobe` on; a second call with the same globe does nothing.
+    public func loadGlobe(_ globe: BoundaryGlobe) throws {
+        guard globe != self.globe else { return }
+        // One globe per renderer: the app makes a new renderer for each map, so a second, different globe is a mistake.
+        guard globePoints == nil else { throw RenderError.gpu("a different boundary globe is already loaded") }
+        let points = globe.points()
+        guard let buffer = device.makeBuffer(bytes: points, length: points.count * 4, options: .storageModeShared) else {
+            throw RenderError.gpu("could not create the globe's buffer")
+        }
+        for slot in slots { slot.globeTable?.setAddress(buffer.gpuAddress, index: 0) }
+        residency.addAllocations([buffer])
+        residency.commit()
+        globePoints = buffer
+        globePointCount = points.count / 3
+        self.globe = globe
+    }
+
     /// Adds a window's layer residency set, so its drawables can be written to. Call once.
     public func attach(layer: CAMetalLayer) {
         queue.addResidencySet(layer.residencySet)
@@ -407,10 +460,43 @@ public final class Renderer {
         let replacement = try OffscreenTarget(device: device, width: newWidth, height: newHeight, makeResolve: offscreen)
         residency.removeAllocations(target.allocations)
         residency.addAllocations(replacement.allocations)
+        retirePreviews()
         residency.commit()
         target = replacement
         width = newWidth
         height = newHeight
+    }
+
+    /// This slot's frame texture for the full map, at the drawable's size, made when first needed.
+    private func fullFrameTexture(slot: Int) throws -> MTLTexture {
+        if let texture = previewTextures[slot], texture.width == width, texture.height == height { return texture }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        guard let texture = device.makeTexture(descriptor: d) else {
+            throw RenderError.gpu("could not create the full map's \(width)x\(height) frame texture")
+        }
+        if let old = previewTextures[slot] { retiredPreviews.append((old, frameNumber)) }
+        residency.addAllocations([texture])
+        residency.commit()
+        previewTextures[slot] = texture
+        return texture
+    }
+
+    /// Moves every slot's frame texture to the retired list (full has ended, or the size changed).
+    private func retirePreviews() {
+        for case let texture? in previewTextures { retiredPreviews.append((texture, frameNumber)) }
+        previewTextures = Array(repeating: nil, count: Renderer.framesInFlight)
+    }
+
+    /// Called after the in-flight wait: a texture retired at frame F was last used by frame F - 1, which has finished once
+    /// frame F + framesInFlight has passed the wait. Such textures leave the residency set and are released.
+    private func releaseRetiredPreviews() {
+        let done = retiredPreviews.filter { frameNumber >= $0.at + Renderer.framesInFlight + 1 }
+        guard !done.isEmpty else { return }
+        residency.removeAllocations(done.map(\.texture))
+        residency.commit()
+        retiredPreviews.removeAll { frameNumber >= $0.at + Renderer.framesInFlight + 1 }
     }
 
     /// Wraps mapped file data in a Metal buffer without copying. The size is rounded up to the
@@ -451,6 +537,15 @@ public final class Renderer {
         let waitStart = CACurrentMediaTime()   // measurement only: the pacing is unchanged
         inflight.wait()
         lastInflightWaitMs = (CACurrentMediaTime() - waitStart) * 1000
+        frameNumber += 1
+        releaseRetiredPreviews()
+        if drawsFullMap {
+            framesSinceFull = 0
+        } else {
+            framesSinceFull += 1
+            // Kept a few frames after full ends, so a quick Shift-Tab round does not remake them; then released.
+            if framesSinceFull == 30 { retirePreviews() }
+        }
         let slotIndex = nextSlot
         let slot = slots[nextSlot]
         nextSlot = (nextSlot + 1) % slots.count
@@ -486,19 +581,14 @@ public final class Renderer {
                 as: Uniforms.self)
         }
 
-        // The overlays: segments copied into this slot's buffers.
-        var overlaySegments: [Int] = []
-        for (i, overlay) in overlays.prefix(Renderer.maxOverlays).enumerated() {
-            let count = min(overlay.segments.count / 6, Renderer.overlayCapacity)
-            overlaySegments.append(count)
-            guard count > 0 else { continue }
-            overlay.segments.withUnsafeBytes { raw in
-                slot.overlayBuffers[i].contents().copyMemory(from: raw.baseAddress!, byteCount: count * 24)
-            }
-            slot.overlayUniforms[i].contents().storeBytes(
-                of: Uniforms(vp: vp, viewport: viewport, widthPx: overlay.widthPx * Float(height) / 1440, bias: 0.004,
-                             color: SIMD4(overlay.color * overlay.brightness, 1), fadeDist: 0),
-                as: Uniforms.self)
+        // The boundary globe (B1), only when shown: nothing is written or drawn otherwise.
+        let drawsGlobe = showsGlobe && globePointCount > 0
+        if drawsGlobe, let globe, let buffer = slot.globeUniforms {
+            buffer.contents().storeBytes(
+                of: GlobeUniforms(vp: vp, viewport: viewport, radiusPx: BoundaryGlobe.radiusPx1440 * Float(height) / 1440,
+                                  fadeStart: globe.fadeStart, color: SIMD4(BoundaryGlobe.ink * BoundaryGlobe.peak, 1),
+                                  fadeFull: globe.fadeFull, nearest: BoundaryGlobe.nearestDrawnMetres, eye: camera.eye),
+                as: GlobeUniforms.self)
         }
 
         // Visibility and encode time (measurement is CPU only; nothing here changes what is drawn).
@@ -517,13 +607,19 @@ public final class Renderer {
             corner.prepare(drawableWidth: width, drawableHeight: height, palette: palette, aircraft: mapAircraft, route: mapRoute)
         }
         // The place names of the near view (1.4 suburb names) are drawn with the HUD's text, after its runs.
-        let mapNames = corner.mode.isOn ? corner.nameRuns : []
-        text.prepare(slot: slotIndex, rects: hudRects, runs: mapNames.isEmpty ? hudRuns : hudRuns + mapNames,
-                     labelRects: labelRects, labelRuns: labelRuns, drawableWidth: width, drawableHeight: height)
+        let mapNames = corner.mode.isOn ? corner.nameRuns + corner.planRuns : []
+        // At full size: the 3D view's labels are under the map, so none; the preview's frame and title go under the HUD.
+        let full = drawsFullMap
+        let previewParts = full ? corner.preview.map { Self.previewPlate($0, ink: palette.line, scale: Double(height) / 1440) } : nil
+        text.prepare(slot: slotIndex, rects: (previewParts?.rects ?? []) + hudRects,
+                     runs: full ? mapNames + (previewParts?.runs ?? []) + hudRuns : (mapNames.isEmpty ? hudRuns : hudRuns + mapNames),
+                     labelRects: full ? [] : labelRects, labelRuns: full ? [] : labelRuns, drawableWidth: width, drawableHeight: height)
 
+        // The full map (M2b): the scene goes into a frame texture of its own, and a second pass draws the window from it.
+        let fullFrame = drawsFullMap ? try fullFrameTexture(slot: slotIndex) : nil
         let pass = MTL4RenderPassDescriptor()
         pass.colorAttachments[0].texture = target.msaa
-        pass.colorAttachments[0].resolveTexture = resolve
+        pass.colorAttachments[0].resolveTexture = fullFrame ?? resolve
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .multisampleResolve
         let bg = palette.background
@@ -539,7 +635,7 @@ public final class Renderer {
         if corner.mode.isOn {
             corner.encodeTexture(commands: commands, slot: slotIndex, palette: palette)
         }
-        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
+        guard var encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
             throw RenderError.gpu("could not create a render encoder")
         }
         var calls = 0
@@ -594,19 +690,49 @@ public final class Renderer {
                 calls += 1
             }
         }
+        if drawsGlobe, let table = slot.globeTable {
+            // After the solids (depth read only, so buildings hide points) and the city's lines; max blending like the lines.
+            encoder.setRenderPipelineState(pointPipeline)
+            encoder.setArgumentTable(table, stages: [.vertex, .fragment])
+            encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: globePointCount)
+            encoder.setRenderPipelineState(linePipeline)
+            calls += 1
+        }
         if aircraft != nil, aircraftLines != nil {
             encoder.setArgumentTable(slot.aircraftLineTable, stages: [.vertex, .fragment])
             encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: aircraftSegmentCount)
             calls += 1
         }
-        for (i, count) in overlaySegments.enumerated() where count > 0 {
-            encoder.setArgumentTable(slot.overlayTables[i], stages: [.vertex, .fragment])
-            encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+        if let fullFrame {
+            // The scene is in the frame texture. The window's pass: that frame dimmed behind everything, then the map.
+            encoder.endEncoding()
+            let window = MTL4RenderPassDescriptor()
+            window.colorAttachments[0].texture = target.msaa
+            window.colorAttachments[0].resolveTexture = resolve
+            window.colorAttachments[0].loadAction = .clear
+            window.colorAttachments[0].storeAction = .multisampleResolve
+            window.colorAttachments[0].clearColor = pass.colorAttachments[0].clearColor
+            window.depthAttachment.texture = target.depth
+            window.depthAttachment.loadAction = .clear
+            window.depthAttachment.storeAction = .dontCare
+            window.depthAttachment.clearDepth = 0
+            guard let second = commands.makeRenderCommandEncoder(descriptor: window) else {
+                throw RenderError.gpu("could not create the full map's render encoder")
+            }
+            encoder = second
+            corner.encodeImage(encoder: encoder, slot: slotIndex, draw: .background, texture: fullFrame,
+                               rect: CGRect(x: 0, y: 0, width: width, height: height), drawableWidth: width, drawableHeight: height,
+                               brightness: CornerMapRenderer.fullDimBrightness)
             calls += 1
         }
         if corner.mode.isOn {
             corner.encodeOverlay(encoder: encoder, slot: slotIndex, drawableWidth: width, drawableHeight: height,
                                  palette: palette, aircraft: mapAircraft)
+        }
+        if let fullFrame, let preview = corner.preview {
+            corner.encodeImage(encoder: encoder, slot: slotIndex, draw: .preview, texture: fullFrame, rect: preview.image,
+                               drawableWidth: width, drawableHeight: height, brightness: 1)
+            calls += 1
         }
         // The labels, then the HUD last: the labels are laid out clear of the map and the lists, and the HUD is never covered.
         text.encode(encoder: encoder, slot: slotIndex)
@@ -636,6 +762,26 @@ public final class Renderer {
         let result = stats.read()
         if let error = result.error { throw RenderError.gpu(error) }
         return result.seconds
+    }
+
+    /// The preview's plate: a black title band with its text, and a border round the panel, none of it over the image.
+    static func previewPlate(_ preview: FullMapPreview, ink: SIMD3<Float>, scale: Double) -> (rects: [TextRect], runs: [TextRun]) {
+        let p = preview.panel, b = preview.border
+        var rects = [TextRect(x: p.minX, y: p.minY, width: p.width, height: preview.title.height, colour: .zero)]
+        // The sides between the title and the image's edge, and below it, in black, then the ink border on the outside.
+        rects.append(TextRect(x: p.minX, y: preview.image.minY, width: preview.image.minX - p.minX, height: preview.image.height + (p.maxY - preview.image.maxY), colour: .zero))
+        rects.append(TextRect(x: preview.image.maxX, y: preview.image.minY, width: p.maxX - preview.image.maxX, height: preview.image.height + (p.maxY - preview.image.maxY), colour: .zero))
+        rects.append(TextRect(x: preview.image.minX, y: preview.image.maxY, width: preview.image.width, height: p.maxY - preview.image.maxY, colour: .zero))
+        rects += [TextRect(x: p.minX, y: p.minY, width: p.width, height: b, colour: ink),
+                  TextRect(x: p.minX, y: p.maxY - b, width: p.width, height: b, colour: ink),
+                  TextRect(x: p.minX, y: p.minY, width: b, height: p.height, colour: ink),
+                  TextRect(x: p.maxX - b, y: p.minY, width: b, height: p.height, colour: ink)]
+        let size = max(8, Int((FullMapPreview.textPt * scale).rounded()))
+        let metrics = TextFont.metrics(pixelSize: size)
+        let pad = preview.image.minX - p.minX
+        let run = TextRun(text: FullMapPreview.titleText, x: p.minX + pad,
+                          y: p.minY + ((preview.title.height - metrics.lineHeight) / 2).rounded(.down), pixelSize: size, ink: ink)
+        return (rects, [run])
     }
 
     /// Fills `solidRuns` and `lineRuns` with the merged ranges of the tiles whose box can be on screen,

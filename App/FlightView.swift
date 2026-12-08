@@ -14,7 +14,7 @@ final class OverlaySizer {
 
     /// The key list's natural size in points.
     func keyList(_ model: AppModel) -> CGSize {
-        let key = "\(model.hasGlider)|\(model.catalog.count >= 2)|\(model.hud.cruising)|\(model.pixelsPerPoint)"
+        let key = "\(model.hasGlider)|\(model.catalog.count >= 2)|\(model.flightMode.rawValue)|\(model.hud.cruising)|\(model.pixelsPerPoint)"
         if key != keyKey {
             keyKey = key
             keyPoints = NSHostingView(rootView: KeyLegendView(model: model)).fittingSize
@@ -41,6 +41,26 @@ extension CGSize {
     }
 }
 
+/// The PAUSED word, top centre. Same type size, monospaced face and ink as the HUD text (HUDFrameBuilder.pointSize, palette.line).
+struct PausedLabel: View {
+    let model: AppModel
+
+    private var ink: Color {
+        let c = model.palette.line
+        return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
+    }
+
+    var body: some View {
+        Text("PAUSED")
+            .font(.system(size: HUDFrameBuilder.pointSize, design: .monospaced))
+            .foregroundStyle(ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.top, OverlayLayout.insetPt)
+            .allowsHitTesting(false)
+            .accessibilityLabel("Paused")
+    }
+}
+
 /// The window's content: the flight view, with the HUD over it. The keys are handled by the Metal
 /// view, which is the window's first responder (see FlightInput.swift).
 struct FlightView: View {
@@ -60,6 +80,12 @@ struct FlightView: View {
                     .frame(width: keys.width / ppp, height: keys.height / ppp, alignment: .topLeading)
                     .offset(x: keys.minX / ppp, y: keys.minY / ppp)
             }
+            // Z: PAUSED at the top centre, at every HUD level (the HUD's type, ink and no shadow, as the HUD text).
+            if model.flightPaused {
+                PausedLabel(model: model)
+            }
+            // Shift-C: the route picker, over the flight and under the route list.
+            RoutePickerView(model: model)
             // Last, so the route list draws over the rest. It shows on its own after C, whatever H is set to.
             RouteListView(model: model)
         }
@@ -85,8 +111,17 @@ struct FlightView: View {
                 }
             }
             #endif
-            // Start full screen unless asked not to (GULLFIRE_WINDOWED=1 for a window).
+            // Start full screen unless asked not to: the start screen's Display row (S1a), or GULLFIRE_WINDOWED=1 for a window.
             guard ProcessInfo.processInfo.environment["GULLFIRE_WINDOWED"] == nil else { return }
+            guard model.flightGoesFullScreen else {
+                // Window chosen: leave full screen if the start screen was shown in it.
+                DispatchQueue.main.async {
+                    if let window = NSApplication.shared.windows.first(where: { $0.isVisible }), window.styleMask.contains(.fullScreen) {
+                        window.toggleFullScreen(nil)
+                    }
+                }
+                return
+            }
             #if DEBUG
             // The capture hook (SnapshotHook) sets the window's size itself and never goes full screen.
             guard ProcessInfo.processInfo.environment["GULLFIRE_SNAPSHOT_TO"] == nil else { return }

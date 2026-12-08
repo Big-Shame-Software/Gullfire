@@ -119,19 +119,6 @@ public struct EndlessFlight: Sendable {
         return (Route(file: file).prepared(obstacles: city), plan)
     }
 
-    /// The first loop of a pick from a list of candidate streets, in order (the clicked street first, then the nearest
-    /// others). Each is tried as `firstLoop(startingWith:reversed:)` does, so a failed candidate advances loopNumber by 12.
-    /// Returns the first loop that is made, with the index in `candidates` of the street it starts with. nil when none is.
-    public mutating func firstLoop(trying candidates: [(id: String, reversed: Bool)])
-        -> (route: Route, plan: RoutePlan, usedIndex: Int)? {
-        for (index, candidate) in candidates.enumerated() {
-            if let loop = firstLoop(startingWith: candidate.id, reversed: candidate.reversed) {
-                return (loop.route, loop.plan, index)
-            }
-        }
-        return nil
-    }
-
     /// The sample index of `route` (built from `plan`) nearest the start of the plan's second stretch: where a chained
     /// loop built by `nextLoop(after:)` takes over. Whole-route search, no hint.
     public static func swapIndex(route: Route, plan: RoutePlan) -> Int {

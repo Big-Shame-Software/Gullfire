@@ -76,13 +76,284 @@ final class AppModel {
     var showKeys: Bool = true {
         didSet { Self.defaults.set(showKeys, forKey: Self.showKeysKey) }
     }
+    private static let showGlobeKey = "showBoundaryGlobe"
+    /// The boundary globe (B1, D-0085): on by default (owner, 2026-12-07); the choice is kept, for every map.
+    var showGlobe: Bool = true {
+        didSet { Self.defaults.set(showGlobe, forKey: Self.showGlobeKey) }
+    }
     private static let mouseSensitivityKey = "mouseSensitivity"
     private static let mouseInvertKey = "mouseInvert"
     /// Mouse flight (J) is on. Not saved: the app never starts with the mouse taken.
     var mouseFlight = false
-    /// Pick mode (I) is on: the pointer is free, and a click flies the street under it. `pickLine` is its text (HUD and notice).
-    var pickMode = false
-    var pickLine = ""
+    private static let gameModeKey = "gameMode"
+    /// The mode chosen on the start screen (Simple or Advanced). Saved, so the screen opens on it. A flight uses `flightMode`, fixed
+    /// when it starts (D-0077: the mode is chosen only on the start screen).
+    private(set) var gameMode: GameMode = .default {
+        didSet { Self.defaults.set(gameMode.rawValue, forKey: Self.gameModeKey) }
+    }
+    /// The mode the flight in progress was started in (set once, when its renderer is created; see `FlightRenderer`). The key
+    /// handler, the key list and the menus read this, never the preference.
+    var flightMode: GameMode = .default
+
+    // MARK: The start screen (S1a, D-0070, D-0077)
+
+    /// The start screen while it shows (no flight), else nil. A change of its settings is saved at once.
+    var startScreen: StartScreen? {
+        didSet {
+            if let settings = startScreen?.settings, settings != oldValue?.settings, oldValue != nil, !loadingStartLabels {
+                saveStartSettings(settings)
+            }
+        }
+    }
+    /// True while a map's switches are being loaded into the screen (browsing a map writes nothing, C5 review).
+    private var loadingStartLabels = false
+    /// The MAP field's list is open (a click on the field).
+    var startMapMenuOpen = false
+    /// The maps in the start screen's order: the map flown last first, then the catalog's order.
+    private(set) var startMaps: [CityEntry] = []
+    /// The chosen map's preview, once read off the main thread (nil while it loads or if it can't be read).
+    private(set) var startPreview: StartPreview?
+    /// What the preview draws for the selected row.
+    private(set) var startOverlay: StartPreview.Overlay = .none
+    private var previewTask: Task<Void, Never>?
+    /// The detached read itself, so a new map or Fly stops it (a detached task doesn't inherit cancellation).
+    private var previewJob: Task<StartPreview?, Never>?
+    /// What the next flight starts with, read once when its renderer is created (`FlightRenderer.begin`).
+    var pendingStart: StartRequest?
+    /// The start screen's Display choice; FlightView goes full screen at the start of a flight unless this is false.
+    var flightGoesFullScreen = true
+
+    private static let displayKey = "startDisplay"
+    private static let pilotKey = "startPilot"
+    private static let hudKey = "startHUD"
+
+    /// The settings column as last left (each is a preference; the key list is `showKeys`).
+    var savedStartSettings: StartSettings {
+        var s = StartSettings()
+        s.display = Self.defaults.string(forKey: Self.displayKey).flatMap(StartSettings.Display.init(rawValue:)) ?? .fullScreen
+        s.pilot = Self.defaults.string(forKey: Self.pilotKey).flatMap(StartSettings.Pilot.init(rawValue:)) ?? .cruise
+        switch Self.defaults.string(forKey: Self.hudKey) {
+        case "flight": s.hud = .flight
+        case "full": s.hud = .full
+        default: s.hud = .off
+        }
+        s.keyList = showKeys
+        return s
+    }
+
+    private func saveStartSettings(_ s: StartSettings) {
+        showKeys = s.keyList
+        Self.defaults.set(s.display.rawValue, forKey: Self.displayKey)
+        Self.defaults.set(s.pilot.rawValue, forKey: Self.pilotKey)
+        Self.defaults.set(s.hud == .full ? "full" : s.hud == .flight ? "flight" : "off", forKey: Self.hudKey)
+        // The label switches are the chosen map's (L1): kept under its manifest name.
+        if let screen = startScreen, startMaps.indices.contains(screen.mapIndex) {
+            s.labels.save(mapName: startMaps[screen.mapIndex].key, to: Self.defaults)
+        }
+    }
+
+    /// The name a person reads for a map: from the recipe list, or the folder name.
+    func displayName(_ entry: CityEntry) -> String {
+        recipes.displayName(forFolder: entry.directory.lastPathComponent)
+    }
+
+    /// The names the start screen lists: the display name, and where two would read alike (only possible for packages in two
+    /// searched folders), the folder each is in, in brackets: "Chicago (Application Support)", "Chicago (project)" (C5).
+    func listNames(_ maps: [CityEntry]) -> [String] {
+        let names = maps.map(displayName)
+        let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
+        let labelled = zip(maps, names).map { entry, name in
+            counts[name, default: 0] > 1 ? "\(name) (\(Self.locationLabel(entry.directory)))" : name
+        }
+        // Still alike (two searched folders in like-named places): a number tells them apart.
+        var seen: [String: Int] = [:]
+        let repeats = Dictionary(labelled.map { ($0, 1) }, uniquingKeysWith: +)
+        return labelled.map { label in
+            guard repeats[label, default: 0] > 1 else { return label }
+            seen[label, default: 0] += 1
+            return "\(label) \(seen[label]!)"
+        }
+    }
+
+    /// Where a package is, in a word or two: the folder holding its searched folder, and the searched folder ("Gullfire/Cities",
+    /// "Gullfire-private/Cities"). Paths are as found, links resolved, so a package reached through a link reads as where it is.
+    static func locationLabel(_ directory: URL) -> String {
+        let root = directory.deletingLastPathComponent()
+        let parent = root.deletingLastPathComponent().lastPathComponent
+        return parent.isEmpty || parent == "/" ? root.lastPathComponent : "\(parent)/\(root.lastPathComponent)"
+    }
+
+    /// The open map's keys (C5, D-0080): what its plans and label switches are kept under, and the old manifest-name key read as
+    /// a fallback. Set when a map opens.
+    private(set) var mapKey = ""
+    private(set) var mapLegacyKey: String?
+
+    /// Changes on every Fly from the start screen over a flight on the same map (S1b): the flight's view is keyed on it, so a new
+    /// flight gets a new renderer while the open package is reused.
+    private(set) var flightGeneration = 0
+
+    /// Shows the start screen: at launch, and from Flight ▸ Start Screen… (⌘O). In flight the screen opens over the flight, which
+    /// is paused behind it (S1b, D-0078): Esc goes back to it, Fly starts a new one. On the start screen itself, ⌘O goes to the
+    /// MAP field.
+    func openStartScreen() {
+        if startScreen != nil {
+            _ = startScreen?.handle(.commandO)
+            return
+        }
+        // A launch with GULLFIRE_CITY scanned nothing; the screen needs the maps.
+        if catalog.isEmpty { catalog = CityCatalog.scan(roots: Self.cityRoots()) }
+        let last = lastCityPath
+        var maps = catalog.filter { $0.directory.path == last } + catalog.filter { $0.directory.path != last }
+        var mapIndex = 0
+        if let current = city {
+            // The paused flight's map is the one shown. A map opened from outside the searched folders is added to the list.
+            let here = Self.sameFolder(current.directory)
+            if let i = maps.firstIndex(where: { Self.sameFolder($0.directory) == here }) {
+                mapIndex = i
+            } else if let entry = CityCatalog.describe(current.directory) {
+                maps.insert(CityCatalog.identify(entry, among: maps), at: 0)
+            }
+        }
+        guard !maps.isEmpty else { return }
+        startMaps = maps
+        let flying = city != nil
+        if flying { flight?.pauseForConsole() }
+        var screen = StartScreen(maps: listNames(maps), mapIndex: mapIndex, mode: flying ? flightMode : gameMode,
+                                 settings: savedStartSettings)
+        screen.flightBehind = flying
+        startScreen = screen
+        startMapChanged()
+        if flying, let key = flight?.flownRouteKey {
+            startScreen?.select(activity: .route(key: key))
+            startSelectionChanged()
+        }
+    }
+
+    /// A folder as a comparable path: symbolic links resolved, so a map reached through a link is the same map.
+    static func sameFolder(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Esc on the start screen with a flight behind it: back to the flight, unchanged.
+    func closeStartScreen() {
+        guard startScreen?.flightBehind == true else { return }
+        dropStartScreen()
+        // The label switches may have been changed on the screen for this map (they are saved at once): the flight takes them.
+        if city != nil { labelSwitches = LabelSwitches.load(mapName: mapKey, legacyName: mapLegacyKey, from: Self.defaults) }
+        flight?.resumeFromConsole()
+    }
+
+    private func dropStartScreen() {
+        startScreen = nil
+        startPreview = nil
+        startMapMenuOpen = false
+        previewTask?.cancel()
+        previewJob?.cancel()
+    }
+
+    /// The chosen map changed (or the screen opened): its routes and plans go into the list, and its preview is read.
+    func startMapChanged() {
+        guard let screen = startScreen, startMaps.indices.contains(screen.mapIndex) else { return }
+        let entry = startMaps[screen.mapIndex]
+        let plans = PlanStore(root: Self.plansRoot(), mapID: entry.key, legacyMapID: entry.legacyKey).list()
+        startScreen?.load(routeKeys: entry.routeKeys, plans: plans)
+        // Each map keeps its own label switches (L1).
+        loadingStartLabels = true
+        startScreen?.settings.labels = LabelSwitches.load(mapName: entry.key, legacyName: entry.legacyKey, from: Self.defaults)
+        loadingStartLabels = false
+        startPreview = nil
+        startSelectionChanged()
+        previewTask?.cancel()
+        previewJob?.cancel()
+        let directory = entry.directory
+        let job = Task.detached(priority: .userInitiated) { try? StartPreview.load(directory: directory) }
+        previewJob = job
+        previewTask = Task { [weak self] in
+            let preview = await job.value
+            guard !Task.isCancelled, let self, self.startScreen?.mapIndex == screen.mapIndex,
+                  self.startMaps.indices.contains(screen.mapIndex), self.startMaps[screen.mapIndex].directory == directory else { return }
+            self.startPreview = preview
+        }
+    }
+
+    /// The selected row changed: the preview's route or plan follows it.
+    func startSelectionChanged() {
+        guard let screen = startScreen, startMaps.indices.contains(screen.mapIndex) else { startOverlay = .none; return }
+        startOverlay = StartPreview.overlay(for: screen.selected?.activity, directory: startMaps[screen.mapIndex].directory)
+    }
+
+    /// A key on the start screen.
+    func startKey(_ key: StartScreen.Key) {
+        guard var screen = startScreen else { return }
+        let before = screen.selected?.activity
+        let outcome = screen.handle(key)
+        startScreen = screen
+        switch outcome {
+        case .none: if screen.selected?.activity != before { startSelectionChanged() }
+        case .mapChanged: startMapChanged()
+        case .fly(let request): fly(request)
+        case .back: closeStartScreen()
+        }
+    }
+
+    /// Fly: keeps the choices (mode and settings), applies the settings, and opens the map; the flight's renderer reads
+    /// `pendingStart` when it is created and starts the activity.
+    func fly(_ request: StartRequest) {
+        guard startMaps.indices.contains(request.mapIndex) else { return }
+        // A Fly to another map is opening on the next turn of the run loop: a second press waits for it.
+        guard !(pendingStart != nil && city == nil) else { return }
+        gameMode = request.mode
+        saveStartSettings(request.settings)
+        showKeys = request.settings.keyList
+        showHUD = request.settings.hud != .off
+        showPerformance = request.settings.hud == .full
+        labelSwitches = request.settings.labels
+        flightGoesFullScreen = request.settings.display == .fullScreen
+        let entry = startMaps[request.mapIndex]
+        if let current = city {
+            // Fly over a paused flight (S1b): a new flight. Its view is rebuilt; the old flight goes with the old view.
+            if Self.sameFolder(current.directory) == Self.sameFolder(entry.directory) {
+                // The same map: the open package (and its names and where-you-are index) is reused.
+                dropStartScreen()
+                flight = nil
+                flightPaused = false
+                routePicker = nil
+                savePlan = nil
+                planOnMap = false
+                routeList = nil
+                labelPanel = nil
+                notice = nil
+                problem = nil
+                Self.defaults.set(entry.directory.path, forKey: Self.lastCityKey)
+                mapKey = entry.key
+                mapLegacyKey = entry.legacyKey
+                pendingStart = request
+                flightGeneration += 1
+            } else {
+                // Another map: the old flight is dropped first, and the new map opens on the next turn of the run loop, so the
+                // two are never resident together. The screen stays up meanwhile, as at launch.
+                startScreen?.flightBehind = false
+                leaveFlight()
+                pendingStart = request
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.pendingStart == request else { return }
+                    self.chooseCity(entry)
+                    if self.city != nil { self.dropStartScreen() } else { self.pendingStart = nil }
+                }
+            }
+            return
+        }
+        pendingStart = request
+        chooseCity(entry)
+        if city != nil {
+            startScreen = nil
+            startPreview = nil
+            previewTask?.cancel()
+            previewJob?.cancel()
+        } else {
+            pendingStart = nil
+        }
+    }
     /// Stick travel per point of pointer movement, 0.25 to 4 (1 is the default). Saved.
     var mouseSensitivity: Double = 1.0 {
         didSet { Self.defaults.set(mouseSensitivity, forKey: Self.mouseSensitivityKey) }
@@ -93,18 +364,27 @@ final class AppModel {
     }
     /// The renderer, so menu items and keys can reach the flight (set when the view starts).
     weak var flight: FlightRenderer?
+    /// Z: the flight is frozen (the PAUSED label). Set by FlightRenderer.togglePause; a new flight starts unpaused. Not the music's pause.
+    var flightPaused = false
     /// Native 5K by default; half resolution trades sharpness for about a quarter of the cost.
     var renderScale: RenderScale
     var hud = HUDReadout()
     /// The route list shown when C cycles the route (D1). Nil until the first cycle.
     var routeList: RouteList?
+    /// The route picker (Shift-C), nil when it is closed. While it is open, the flight view's keys go to it (FlightInput.swift).
+    var routePicker: RoutePicker?
+    /// The SAVE PLAN panel (⌘S), nil when it is closed. While it is open, the flight view's keys go to it (FlightInput.swift).
+    var savePlan: SavePlanPrompt?
+    /// A flight plan is on the corner map (set by the renderer); the Save Plan menu item reads it through `canSavePlan`.
+    var planOnMap = false
     /// The where-you-are line (1.4 step 3), 4 Hz, from the index below. Nil when nothing is within range.
     var whereLine: String?
     /// The street and landmark index of the open map, built off the main thread when the map opens.
     private(set) var whereIndex: WhereAreYou?
-    /// The 3D view's labels (1.4 step 4): L's level, the names of the open map (read off the main thread when it opens),
-    /// and whether the "no street names" notice has been shown for this map.
-    var labelLevel: LabelLevel = .off
+    /// The labels (1.4 step 4; L1): the open map's five switches, the L panel while it is open, the names of the open map (read
+    /// off the main thread when it opens), and whether the "no street names" notice has been shown for this map.
+    var labelSwitches = LabelSwitches.firstLaunch
+    var labelPanel: LabelPanel?
     private(set) var labelSet: LabelSet?
     var labelNoStreetsSaid = false
     /// Backing pixels per point of the flight view. The HUD and the overlays are placed in drawable pixels.
@@ -129,8 +409,6 @@ final class AppModel {
         s.proximityWarning = hud.proximityWarning
         s.boundaryWarning = hud.boundaryWarning
         s.mouseFlight = mouseFlight
-        s.pickMode = pickMode
-        s.pickLine = pickLine
         s.notice = notice
         s.perf = HUDTextState.Perf(resolution: perf.resolution, fps: perf.fps, frameWorstMs: perf.frameWorstMs,
                                    gpuMs: perf.gpuMs, footprintMB: perf.footprintMB)
@@ -353,14 +631,28 @@ final class AppModel {
         if Self.defaults.object(forKey: Self.showKeysKey) != nil {
             showKeys = Self.defaults.bool(forKey: Self.showKeysKey)
         }
+        if Self.defaults.object(forKey: Self.showGlobeKey) != nil {
+            showGlobe = Self.defaults.bool(forKey: Self.showGlobeKey)
+        }
         if Self.defaults.object(forKey: Self.mouseSensitivityKey) != nil {
             mouseSensitivity = min(4, max(0.25, Self.defaults.double(forKey: Self.mouseSensitivityKey)))
         }
         mouseInvert = Self.defaults.bool(forKey: Self.mouseInvertKey)
-        if ProcessInfo.processInfo.environment["GULLFIRE_CITY"] != nil {
+        // Unset or unreadable: Advanced, as every install before M2a flew.
+        gameMode = Self.defaults.string(forKey: Self.gameModeKey).flatMap(GameMode.init(rawValue:)) ?? .default
+        flightMode = gameMode
+        if ProcessInfo.processInfo.environment["GULLFIRE_CITY"] != nil && !Self.startScreenHook {
             // A named map flies straight away, as before: no picker, so scripts and renders are unchanged.
             do {
                 city = try CityPackage.open(directory: Self.cityDirectory())
+                // Keyed as the list would key it (C5): its own entry there, or by the list's rules.
+                if let entry = CityCatalog.describe(Self.cityDirectory()) {
+                    let known = CityCatalog.identify(entry, among: CityCatalog.scan(roots: Self.cityRoots()))
+                    mapKey = known.key
+                    mapLegacyKey = known.legacyKey
+                } else {
+                    mapKey = Self.cityDirectory().lastPathComponent
+                }
                 if let city { startWhereIndex(city); startNamesBuild(city) }
                 timing.mark("city package opened")
                 timing.checkpoint("mark 1 CityPackage.open")
@@ -370,12 +662,8 @@ final class AppModel {
         } else {
             catalog = CityCatalog.scan(roots: Self.cityRoots())
             timing.mark("city catalog scanned")
-            // One map installed (a 1.2 install): it flies straight away, with no picker.
-            if catalog.count == 1, let only = catalog.first {
-                chooseCity(only)
-                timing.mark("city package opened")
-                timing.checkpoint("mark 1 CityPackage.open")
-            }
+            // The start screen, with one map as with many (S1a): the mode and what to fly are chosen there.
+            openStartScreen()
         }
         if let path = Self.defaults.string(forKey: Self.musicFolderKey) {
             musicFolder = URL(fileURLWithPath: path, isDirectory: true)
@@ -448,13 +736,14 @@ final class AppModel {
         }
     }
 
-    /// The folders the picker searches, in order (the first copy of a map name wins): `GULLFIRE_CITIES`
-    /// (a folder of packages, optional), then `~/Library/Application Support/Gullfire/Cities`, then the
+    /// The folders the start screen searches, in order (one package reached twice is listed once, C5): `GULLFIRE_CITIES`
+    /// (a folder of packages, or several separated by ":", optional), then `~/Library/Application Support/Gullfire/Cities`, then the
     /// relative `Cities` folder when running from the project.
     static func cityRoots() -> [URL] {
         var roots: [URL] = []
-        if let path = ProcessInfo.processInfo.environment["GULLFIRE_CITIES"] {
-            roots.append(URL(fileURLWithPath: path, isDirectory: true))
+        if let paths = ProcessInfo.processInfo.environment["GULLFIRE_CITIES"] {
+            // One folder, or several separated by ":" (searched in that order).
+            roots += paths.split(separator: ":").map { URL(fileURLWithPath: String($0), isDirectory: true) }
             // Capture builds: GULLFIRE_CITIES_ONLY=1 searches that folder alone, so a capture shows the maps it names.
             #if DEBUG
             if ProcessInfo.processInfo.environment["GULLFIRE_CITIES_ONLY"] == "1" { return roots }
@@ -470,8 +759,12 @@ final class AppModel {
     func chooseCity(_ entry: CityEntry) {
         do {
             city = try CityPackage.open(directory: entry.directory)
+            let known = CityCatalog.identify(entry, among: catalog)
+            mapKey = known.key
+            mapLegacyKey = known.legacyKey
             if let city { startWhereIndex(city); startNamesBuild(city) }
             problem = nil
+            startScreen = nil
             Self.defaults.set(entry.directory.path, forKey: Self.lastCityKey)
         } catch {
             problem = "Could not open \(entry.name): \(error)"
@@ -494,14 +787,63 @@ final class AppModel {
         }
     }
 
-    /// Whether Flight ▸ Choose Map… (Command-O) does anything: in flight, with a second map to choose.
-    var canChooseMap: Bool { ChooseMap.isAvailable(inFlight: city != nil, mapCount: catalog.count) }
+    /// Capture builds: GULLFIRE_START_SCREEN=1 shows the start screen even when GULLFIRE_CITY names a map (which otherwise flies
+    /// straight away, so scripts and renders are unchanged).
+    static var startScreenHook: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["GULLFIRE_START_SCREEN"] == "1"
+        #else
+        false
+        #endif
+    }
 
-    /// Flight ▸ Choose Map…: back to the picker. Dropping the city drops the flight view, and with it the
-    /// renderer and its buffers, so two maps are never resident at once.
-    func returnToPicker() {
-        guard canChooseMap else { return }
+    /// Whether Flight ▸ Start Screen… (Command-O) does anything: with a map to choose, in flight or on the screen.
+    var canChooseMap: Bool { ChooseMap.isAvailable(mapCount: city != nil ? max(1, catalog.count) : catalog.count) }
+
+    /// Whether Flight ▸ Save Plan… (Command-S) does anything: in flight, with a plan on the map, and no panel open over the flight.
+    var canSavePlan: Bool {
+        SavePlanAvailability.isAvailable(inFlight: city != nil, planOnMap: planOnMap,
+                                         panelOpen: routePicker != nil || savePlan != nil || startScreen != nil)
+    }
+
+    /// Where saved flight plans live: `~/Library/Application Support/Gullfire/Plans`, one folder per map inside. Debug builds only:
+    /// `GULLFIRE_PLANS_DIR=<folder>` replaces it, for tests and captures.
+    static func plansRoot() -> URL {
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["GULLFIRE_PLANS_DIR"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Gullfire/Plans", isDirectory: true)
+    }
+
+    /// Moves a saved plan's file to the Trash. In a Debug build with `GULLFIRE_PLANS_DIR` set (a test or capture run) the file goes to
+    /// a `.test-trash` folder beside the plans instead, so a run never touches the real Trash.
+    static func trashPlanFile(_ url: URL) throws {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["GULLFIRE_PLANS_DIR"]?.isEmpty == false {
+            let bin = plansRoot().appendingPathComponent(".test-trash", isDirectory: true)
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: bin.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent))
+            return
+        }
+        #endif
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
+    /// Ends the flight in progress (S1a: the start screen replaces it; S1b will pause it behind the screen instead). Dropping the
+    /// city drops the flight view, and with it the renderer and its buffers, so two maps are never resident at once.
+    private func leaveFlight() {
+        pendingStart = nil
+        labelPanel = nil
+        routeList = nil
         flight = nil
+        flightPaused = false
+        // A panel left open would meet the next map's flight (and a plan is not on the next map).
+        routePicker = nil
+        savePlan = nil
+        planOnMap = false
         city = nil
         whereIndex = nil
         whereLine = nil

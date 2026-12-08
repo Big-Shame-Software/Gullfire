@@ -2,6 +2,69 @@
 
 All notable changes to Gullfire are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Gullfire uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-08
+
+Gullfire 2.0.0 is a major version: street mode is gone, and the start screen now opens first. 1.4.5 was an in-between build that was never published, and its changes are listed here.
+
+**Breaking:** Street mode and the I key are gone, and street routes are no longer flown: C and the route picker list Scenic and River only. For low flights along streets, endless flight (U) and flight plans are what is left. The start screen opens at launch instead of the flight, even with one map: choose what to fly and press Fly (or Return). Flight ▸ Choose Map… is now Flight ▸ Start Screen…, still ⌘O. L is now a panel of five label switches, not a step through presets, and Tab steps the corner map off, whole map, near, off, so the whole map with borders step is gone (borders are a switch now).
+
+### Added
+
+- The start screen, at launch. The left column chooses the map, Simple or Advanced, and what to fly: a route, a saved plan (Advanced), flying by hand, endless flight, or point-and-loop. The middle shows the map with the route or plan on it. The right column sets the display (full screen or a window), the pilot at start (cruise or manual), the HUD, the key list and the map's five label switches. These settings are kept. Return or Fly starts the flight, and K shows the mode's keys.
+- Flight ▸ Start Screen… (⌘O) opens the start screen over a flight, which pauses behind it, also in full screen. Esc goes back to the flight exactly as it was, with any plan you were making. Fly starts a new flight with what you chose; a plan you had not saved is gone.
+- Simple and Advanced. Simple has the keys a first flight needs and flies Scenic. Advanced has every key and is the default. Keys a mode does not have do nothing, and the key list and the menus show only the keys that work. The mode is chosen on the start screen, and a flight keeps the mode it started in.
+- Z pauses the flight, and Z again resumes it where it was. PAUSED shows at the top centre. Drawing and music carry on. Z does nothing with ⌘, ⌃ or ⌥.
+- Shift-C opens a route picker over the flight (Advanced). Type to filter: each word you type matches the start of a word in a route name, so "riv" finds River. Use the arrow keys to choose, Return to fly the route and Esc to close. While it is open, keys and the mouse don't fly the aircraft.
+- Shift-Tab steps the corner map through three sizes: small, big and full. The full map fills the window and pauses the flight. A preview of the paused flight sits in its corner; click it, or press Esc, to go back to the flight. Z on the full map chooses whether the flight stays paused after you leave it.
+- Click to fly: a click on the big or full corner map flies the aircraft to that point.
+- Flight plans. Shift-click on the big or full corner map adds a point, up to 10. ⌫ removes the last point, ⌘⌫ clears the plan, and O turns Loop on or off. The aircraft turns on arcs of 250 m radius through each point. A leg that cannot be flown, off the map or under a roof too tall, is marked on the map, and the plan stops at the point before it.
+- A planned way back. When a plan that is not a loop ends, the aircraft flies a planned path over the roofs onto Scenic or River (Scenic only in Simple), and the route takes over. PLAN FLOWN: JOINING and the route's name shows when it starts. If no way back can be built, the aircraft circles until you choose a route or a plan.
+- Saved plans. Flight ▸ Save Plan… (⌘S) names the plan on the corner map and keeps it, in `~/Library/Application Support/Gullfire/Plans/<map folder>/`, one route file per plan. Saved plans are listed under MY PLANS in the route picker and fly as planned, Loop included. ⌘⌫ on a saved plan asks, then moves its file to the Trash.
+- Five label switches, each on or off and kept per map: streets, landmarks, town names, neighbourhood names and borders. They are on the start screen, and L opens them in a panel in flight; Tab or the arrows move, Space turns one on or off, and L or Esc closes it.
+- Town names on the whole corner map at the big and full sizes, and, with the neighbourhood names switch on, Chicago's community areas as district names.
+- A boundary globe: separate points on a globe around every map, which fade in as you near the edge. It is on by default, and it is visual only: the aircraft still turns back at the map's edge as before. Settings ▸ View has "Show the boundary globe", and View ▸ Show or Hide Boundary Globe does the same. The choice is kept.
+- A map converter, `Tools/convert_city.py`, that makes a Gullfire map from data that is not an Overture download: GeoJSON files, or 3D models in OBJ or glTF form. It writes the map's `raw/` folder and validates it; `--build` then runs the usual build steps. It is code only and ships no map data.
+- Helper tools in `Tools/mapgen/` for real data: OpenStreetMap through Overpass, ArcGIS layers, building heights from a raster, and GeoTIFF reading. Only these fetch anything, and only when you run them.
+- `Tools/mapgen/examples/make_town.py`, a made-up town to try the converter end to end with no data and no licence.
+- Three guides: `Tools/mapgen/GUIDE.md` (step by step), `Tools/mapgen/README.md` (the reference) and `Tools/mapgen/EXTRACTING.md` (getting a city out of a game you own). The main README has a short section, "Maps from your own data".
+- The converter records the sources and licences it finds in the map and refuses a dataset with no stated licence unless it is allowed on purpose. Adapters marked restricted are kept outside the repository.
+- NYC 1976 as a recipe: `Tools/build_city.sh nyc1976` builds lower and midtown Manhattan, approximately as it stood in late 1976, on your own Mac, from NYC Open Data's building footprints, the City's historical footprints, Overture and five OpenHistoricalMap outlines. No map data ships except the hand-made outlines and the land mask. The recipe's files are in `Tools/recipes/nyc1976/`.
+- An optional `landMask` in the converter's city config: roads are kept only on the land the mask covers, cut at its edge, with bridges kept out to the far shore. It applies to converter maps only.
+
+### Changed
+
+- Maps are now built from Overture release 2026-11-18.0. For the same seed, endless routes may run through different streets. Scenic and River are unchanged.
+- Towns whose centre point lies just outside a map's box, but whose area reaches into it, are now named and bordered on ChicagoCity and Cook County. Before, a ChicagoCity built from its recipe left out 26 of them, among them Evanston, Skokie and Des Plaines.
+- Building Cook County needs about 7.5 GB of memory at its peak, up from 6.5 GB.
+- The start screen replaces the map picker. Flight ▸ Choose Map… is now Flight ▸ Start Screen…, and it pauses the flight instead of ending it.
+- Labels. A map you have not opened before starts with town names and borders on and the rest off, so the neighbourhood names, and the community-area names on the whole map, are off until you switch them on. The HUD level you choose on the start screen is kept between launches.
+- Hand flying responds faster: the bank and pitch follow the keys in about half the time, and the aircraft coasts less after you let go.
+- River's turnarounds are smoother. Where the aircraft turns at the end of the river or the map's edge, the worst roll rate we measured on Chicago, ChicagoWide and Cook County fell from between 119 and 128 degrees a second to between 29 and 58.
+
+### Removed
+
+- Street mode: the I key and its street hover, street click and HUD line, and the street routes on C and in the route picker. The route files and `Tools/make_street_routes.py` stay.
+- The map picker at launch, replaced by the start screen.
+- The L presets (off, landmarks, landmarks and streets, then areas) and the whole map with borders step on Tab, replaced by the five label switches.
+
+### Fixed
+
+- Two maps with the same name, such as two converted game maps, are both listed on the start screen and kept apart. Before, the second was hidden.
+- A map converted from a game or a model, which sits at a made-up position, is no longer called a piece of another map or said to include one.
+
+### Known issues
+
+- The small corner map's whole view shows no town names, by design: it is too small for them. Names show at the big and full sizes and in the near view.
+- The aircraft still jumps up over a tower in its path instead of turning past it.
+- A flight plan you have not saved is lost when you press Fly on the start screen, with no warning.
+- A plan that ends far from every route flies a long way back: on Cook County, up to about 45 km, or about 19 minutes. In our test of 62 flights, two (both on Cook County) found no way back and circled until a route or a plan was chosen.
+- The map draws the way back as straight dashes, not the turns the aircraft flies.
+- Simple or Advanced can be changed only on the start screen, and a new flight starts when you press Fly.
+- The boundary globe crowds into rings when you look straight up. On the biggest maps, the buildings are drawn only within 5 km, so the lowest ring can float above the drawn city's edge.
+- VoiceOver was not reworked in 2.0. The HUD is one combined VoiceOver element, and the corner map, the names in the 3D view and the start screen have not been checked with VoiceOver.
+- The build times and sizes in the README were measured with Overture release 2026-10-21.0 and have not been measured again.
+- The known issues of 1.4.0 that the README lists under "What it doesn't do yet" still stand.
+
 ## [1.4.1] - 2026-11-29
 
 ### Changed

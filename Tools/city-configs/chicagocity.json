@@ -1,0 +1,19 @@
+{
+  "format": "gullfire-city/1",
+  "id": "chicagocity",
+  "name": "ChicagoCity",
+  "bbox": [
+    -87.945,
+    41.64,
+    -87.52,
+    42.025
+  ],
+  "origin": [
+    -87.635,
+    41.885
+  ],
+  "note": "About 1,500 km2: the city limits and the suburbs in the rectangle (rung B).",
+  "source": {
+    "adapter": "overture"
+  }
+}

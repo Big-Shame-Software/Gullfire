@@ -1,0 +1,19 @@
+{
+  "format": "gullfire-city/1",
+  "id": "cookcounty",
+  "name": "CookCounty",
+  "bbox": [
+    -88.27,
+    41.465,
+    -87.52,
+    42.16
+  ],
+  "origin": [
+    -87.635,
+    41.885
+  ],
+  "note": "About 4,500 km2: Cook County and the neighbours inside the rectangle (rung C).",
+  "source": {
+    "adapter": "overture"
+  }
+}

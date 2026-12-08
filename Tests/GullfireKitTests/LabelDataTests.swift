@@ -243,8 +243,9 @@ struct LabelDataTests {
     @Test(.enabled(if: LabelDataTests.chicagoBuilt))
     func chicagoMapMatchesTheSpikeCounts() throws {
         let map = try MapRoads.read(from: Self.chicago.appendingPathComponent(MapRoads.fileName))
-        // Spike 1, per level (2, 8, 32 m) and tier (0, 1, 2), from Spikes/spike_1_4/map/Chicago/stats_*.json.
-        let expected: [[Int]] = [[1126, 2214, 3402], [600, 1894, 2870], [391, 1850, 2724]]
+        // Per level (2, 8, 32 m) and tier (0, 1, 2), from the build of Overture 2026-11-18.0, the pinned release (D-0018).
+        // The 1.4 figures, from 2026-10-21.0, were [[1126, 2214, 3402], [600, 1894, 2870], [391, 1850, 2724]].
+        let expected: [[Int]] = [[1132, 2214, 3401], [604, 1891, 2869], [395, 1848, 2723]]
         for level in 0..<3 {
             for tier in 0..<3 {
                 let want = Double(expected[level][tier])

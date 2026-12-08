@@ -12,6 +12,10 @@ public struct Simulation: Sendable {
     public private(set) var boundaryWarning = false
     /// Count of steps where the collision nudge lifted the aircraft clear of a building.
     public private(set) var nudges = 0
+    private var guardState = BoundaryGuardState()
+    /// Z: while true, `advance` does nothing (the accumulator is not touched and the control is not asked for), so the
+    /// drawn state stays where it was. `tick` is not affected.
+    public var paused = false
 
     public init(start: FlightState, tuning: FlightTuning = FlightTuning()) {
         previous = start
@@ -21,6 +25,7 @@ public struct Simulation: Sendable {
 
     /// Advances by real time `dt`. `control` is constant over the frame.
     public mutating func advance(by dt: Double, control: ControlInput, obstacles: ObstacleSource, extent: Manifest.Extent) {
+        guard !paused else { return }
         accumulator += dt
         while accumulator >= tuning.fixedStep {
             accumulator -= tuning.fixedStep
@@ -32,6 +37,7 @@ public struct Simulation: Sendable {
     /// autopilot and the hand-over see the state they are flying from.
     public mutating func advance(by dt: Double, obstacles: ObstacleSource, extent: Manifest.Extent,
                                  controlAt: (FlightState, Double) -> ControlInput) {
+        guard !paused else { return }
         accumulator += dt
         while accumulator >= tuning.fixedStep {
             accumulator -= tuning.fixedStep
@@ -43,12 +49,13 @@ public struct Simulation: Sendable {
     public mutating func tick(control: ControlInput, obstacles: ObstacleSource, extent: Manifest.Extent) {
         let dt = tuning.fixedStep
         let avoid = Avoidance.assess(current, obstacles: obstacles, tuning: tuning)
-        let edge = BoundaryGuard.assess(current, extent: extent, tuning: tuning)
+        let edge = guardState.update(current, extent: extent, tuning: tuning, dt: dt)
 
         var c = control
         c.pitch = clamp(c.pitch + avoid.pitch, -1, 1)
         if avoid.active { c.roll = avoid.roll }
-        if edge.active && !avoid.active { c.roll = edge.roll }
+        // The guard's roll is blended in and out (BoundaryGuardState); avoidance still overrides it.
+        if edge.weight > 0 && !avoid.active { c.roll = c.roll * (1 - edge.weight) + edge.roll * edge.weight }
 
         previous = current
         var next = step(current, c, dt: dt, tuning: tuning)
@@ -66,7 +73,7 @@ public struct Simulation: Sendable {
 
         current = next
         proximityWarning = avoid.active
-        boundaryWarning = edge.active
+        boundaryWarning = edge.weight > 0
     }
 
     /// Level off (the R key): bank and pitch go to zero at once, so the aircraft holds its heading.

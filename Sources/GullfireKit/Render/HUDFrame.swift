@@ -56,7 +56,8 @@ public enum HUDFrameBuilder {
     /// Builds the frame. `keySize` and `routeSize` are the SwiftUI key list's and route list's real sizes in drawable pixels
     /// (measured from the views, see OverlaySizer), nil when the view is not shown.
     public static func make(state: HUDTextState, level: HUDLevel, drawable: CGSize, pixelsPerPoint: Double,
-                            ink: SIMD3<Float>, keySize: CGSize?, routeSize: CGSize?, mapOn: Bool) -> HUDFrame {
+                            ink: SIMD3<Float>, keySize: CGSize?, routeSize: CGSize?, mapOn: Bool,
+                            mapSize: CornerMapSize = .small) -> HUDFrame {
         let px = pixelSize(pixelsPerPoint: pixelsPerPoint)
         let metrics = TextFont.metrics(pixelSize: px)
         let lineHeight = metrics.lineHeight
@@ -75,7 +76,7 @@ public enum HUDFrameBuilder {
             : CGSize(width: topWidth + 2 * pad, height: Double(top.count) * lineHeight + 2 * pad)
 
         let layout = OverlayLayout.make(drawable: drawable, scale: scale, topLeft: topSize, keys: keySize, route: routeSize,
-                                        mapOn: mapOn)
+                                        mapOn: mapOn, mapSize: mapSize)
 
         var rects: [TextRect] = []
         var runs: [TextRun] = []

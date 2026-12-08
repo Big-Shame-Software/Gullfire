@@ -134,4 +134,51 @@ struct GPURenderTests {
         for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 1] > 40 { lit += 1 }
         #expect(lit > 500)
     }
+
+    /// M2b: the full map draws in two passes. The scene's frame appears shrunk in the preview, and the flight around the map
+    /// is dimmed (the left margin is outside the map, so it shows the dimmed frame only).
+    @Test func fullMapShowsThePreviewAndDimsTheFlight() throws {
+        let city = try CityPackage.open(directory: Self.chicago)
+        let width = 1280, height = 720
+        let renderer = try Renderer(city: city, width: width, height: height)
+        let frame = LocalFrame(lon0: city.manifest.origin.lon, lat0: city.manifest.origin.lat)
+        let camera = StillView.skyline.camera(in: frame)
+        try renderer.render(camera: camera, palette: .standard)
+        let plain = renderer.pixels()
+        renderer.mapMode = .whole
+        renderer.mapSize = .full
+        #expect(renderer.drawsFullMap)
+        // A few frames, so the map's texture (prepared off the main thread) can be built; the preview needs none of it.
+        for _ in 0..<5 { try renderer.render(camera: camera, palette: .standard) }
+        let full = renderer.pixels()
+        let preview = try #require(renderer.mapPreview)
+        func green(_ p: [UInt8], _ x: Int, _ y: Int) -> Int { Int(p[(y * width + x) * 4 + 1]) }
+        var lit = 0
+        for y in Int(preview.image.minY)..<Int(preview.image.maxY) {
+            for x in Int(preview.image.minX)..<Int(preview.image.maxX) where green(full, x, y) > 60 { lit += 1 }
+        }
+        #expect(lit > 300, "preview lit pixels \(lit)")
+        // The margin left of the map: the flight there is drawn at the dim brightness.
+        let margin = Int(CornerMapLayout.rect(drawable: CGSize(width: width, height: height),
+                                              scale: Double(height) / 1440, size: .full).minX)
+        var brightestPlain = 0, brightestFull = 0
+        for y in 0..<(height - 40) {
+            for x in 0..<margin {
+                brightestPlain = max(brightestPlain, green(plain, x, y))
+                brightestFull = max(brightestFull, green(full, x, y))
+            }
+        }
+        #expect(brightestPlain > 100, "the plain frame has lines in the margin (\(brightestPlain))")
+        #expect(Double(brightestFull) < 0.5 * Double(brightestPlain), "dimmed \(brightestFull) against \(brightestPlain)")
+        // One frame texture per frame slot, so no frame resolves into a texture an earlier one is still sampling.
+        #expect(renderer.fullFrameTexturesHeld == Renderer.framesInFlight)
+        // Back at small: one pass again, and the frame is the plain one.
+        renderer.mapSize = .small
+        renderer.mapMode = .off
+        try renderer.render(camera: camera, palette: .standard)
+        #expect(renderer.pixels() == plain)
+        // A little after full ends, the frame textures are released.
+        for _ in 0..<40 { try renderer.render(camera: camera, palette: .standard) }
+        #expect(renderer.fullFrameTexturesHeld == 0)
+    }
 }

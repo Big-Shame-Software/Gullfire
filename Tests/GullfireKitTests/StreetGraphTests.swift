@@ -113,3 +113,50 @@ struct StreetGraphFileTests {
         }
     }
 }
+
+@Suite("Street stretch")
+struct StreetStretchTests {
+    /// A flat line of points from east -100 to 100 at 10 m spacing, at the given north.
+    static func eastLine(north: Double) -> [Double] {
+        stride(from: -100.0, through: 100.0, by: 10.0).flatMap { [$0, north] }
+    }
+
+    /// A straight east-west street at north = y, 200 m long, points every 10 m.
+    static func stretch(_ id: String, y: Double, loops: [Bool]?) -> StreetStretch {
+        let pts = (0...20).flatMap { [Double($0) * 10, y] }
+        return StreetStretch(id: id, streetClass: "residential", names: [id], length: 200, points: pts, loops: loops)
+    }
+
+    @Test func distanceIsToTheNearestSegmentOrEndpoint() {
+        let near = StreetStretch(id: "near", streetClass: "primary", names: [], length: 200, points: Self.eastLine(north: 0))
+        // Straight above the line: the perpendicular distance.
+        #expect(abs(near.distance(from: SIMD2(0, 5)) - 5) < 1e-9)
+        // Past the east end (100 m): the distance to that end point, not to the line's extension.
+        #expect(abs(near.distance(from: SIMD2(130, 40)) - 50) < 1e-9)
+        // On the line: zero.
+        #expect(near.distance(from: SIMD2(-37, 0)) < 1e-9)
+        // A one-point stretch: the distance to the point.
+        let dot = StreetStretch(id: "dot", streetClass: "", names: [], length: 0, points: [3, 4])
+        #expect(abs(dot.distance(from: SIMD2(0, 0)) - 5) < 1e-9)
+        // No points: never close.
+        let empty = StreetStretch(id: "empty", streetClass: "", names: [], length: 0, points: [])
+        #expect(empty.distance(from: SIMD2(0, 0)) == .infinity)
+    }
+
+    @Test func canStartReadsTheMarksAndTakesUncheckedPackagesAsWorking() {
+        #expect(Self.stretch("a", y: 0, loops: nil).canStart(reversed: true))
+        #expect(Self.stretch("a", y: 0, loops: [true, false]).canStart(reversed: false))
+        #expect(!Self.stretch("a", y: 0, loops: [true, false]).canStart(reversed: true))
+        #expect(!Self.stretch("a", y: 0, loops: [false, false]).canStartAny)
+        #expect(Self.stretch("a", y: 0, loops: [false, true]).canStartAny)
+    }
+
+    @Test func theMarksSurviveAJSONRoundTrip() throws {
+        let graph = StreetGraph(format: 1, altitude: 15, spacing: 10, stretches: [Self.stretch("a", y: 0, loops: [true, false])])
+        let back = try JSONDecoder().decode(StreetGraph.self, from: JSONEncoder().encode(graph))
+        #expect(back.stretches[0].loops == [true, false])
+        let old = #"{"format":1,"altitude":15,"spacing":10,"stretches":[{"id":"x","class":"residential","names":[],"length":10,"points":[0,0,10,0]}]}"#
+        let decoded = try JSONDecoder().decode(StreetGraph.self, from: Data(old.utf8))
+        #expect(decoded.stretches[0].loops == nil && decoded.stretches[0].canStartAny)
+    }
+}

@@ -43,5 +43,30 @@ public enum Shaders {
         float edge = u.cutoff > 0 ? saturate((u.cutoff - distance(i.world, u.eye)) / (0.2 * u.cutoff)) : 1.0;
         return u.color * a * mix(0.25, 1.0, fade) * edge;
     }
+    // The boundary globe (B1): one screen-facing round dot per point, faded by the eye's distance to it in metres
+    // (BoundaryGlobe.strength is the same curve). Depth-tested against the solids, so buildings hide it.
+    struct GU { float4x4 vp; float2 viewport; float radiusPx; float fadeStart; float4 color; float fadeFull; float nearest; float3 eye; };
+    struct PointOut { float4 pos [[position]]; float2 local; float radius; float strength; };
+    vertex PointOut pointV(uint vid [[vertex_id]], uint iid [[instance_id]], const device packed_float3 *p [[buffer(0)]], constant GU &u [[buffer(1)]]) {
+        const float2 corner[4] = { {-1,-1},{1,-1},{-1,1},{1,1} };
+        float3 w = float3(p[iid]);
+        float d = distance(w, u.eye);
+        float t = saturate((u.fadeStart - d) / (u.fadeStart - u.fadeFull));
+        float s = t * t * (3.0 - 2.0 * t);
+        PointOut o; o.local = float2(0); o.radius = 0; o.strength = s;
+        float4 P = u.vp * float4(w, 1);
+        // Fully faded, too near, or behind the near plane: off screen, so it costs no fragments.
+        if (s <= 0.0 || d < u.nearest || P.w < 1.0) { o.pos = float4(2, 2, 2, 1); return o; }
+        float r = u.radiusPx * (0.6 + 0.8 * s);
+        float2 hv = 0.5 * u.viewport;
+        float2 off = corner[vid] * (r + 1.0);
+        o.pos = float4(P.xy + off / hv * P.w, P.z, P.w);
+        o.local = off; o.radius = r;
+        return o;
+    }
+    fragment float4 pointF(PointOut i [[stage_in]], constant GU &u [[buffer(1)]]) {
+        float a = saturate(i.radius + 0.5 - length(i.local));
+        return u.color * a * i.strength;
+    }
     """
 }

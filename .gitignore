@@ -11,3 +11,9 @@ Cities
 renders/
 __pycache__/
 Models/
+
+# Spike output: tens of GB of builds, captures and map data (results are written up in Spikes/*.md)
+Spikes/spike_1_4/
+Spikes/spike_1_5/
+Spikes/**/*.wav
+Spikes/midiloop/out/judge/features*.json

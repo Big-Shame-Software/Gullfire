@@ -1,0 +1,19 @@
+{
+  "format": "gullfire-city/1",
+  "id": "chicagowider",
+  "name": "ChicagoWider",
+  "bbox": [
+    -87.74,
+    41.848,
+    -87.6,
+    41.935
+  ],
+  "origin": [
+    -87.635,
+    41.885
+  ],
+  "note": "About 112 km2: ChicagoWide plus 2 km west and 1 km north (rung A, next ring). No recipe.",
+  "source": {
+    "adapter": "overture"
+  }
+}

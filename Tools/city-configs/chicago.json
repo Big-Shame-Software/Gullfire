@@ -1,0 +1,19 @@
+{
+  "format": "gullfire-city/1",
+  "id": "chicago",
+  "name": "Chicago",
+  "bbox": [
+    -87.67,
+    41.85,
+    -87.6,
+    41.92
+  ],
+  "origin": [
+    -87.635,
+    41.885
+  ],
+  "note": "About 6 x 8 km of central Chicago, the first map.",
+  "source": {
+    "adapter": "overture"
+  }
+}

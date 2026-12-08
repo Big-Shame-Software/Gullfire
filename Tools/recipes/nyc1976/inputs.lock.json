@@ -1,0 +1,43 @@
+{
+ "format": "nyc1976-lock/1",
+ "about": "What the reference build (2026-12-05) was made from. A build compares its own inputs with these and reports the drift; a difference is a warning, not a stop.",
+ "reference": {
+  "buildings": 20171,
+  "landmarks": 42,
+  "packageBytes": 50664305
+ },
+ "sources": {
+  "current": {
+   "dataset": "NYC OTI Building Footprints",
+   "url": "https://data.cityofnewyork.us/resource/5zhs-2jue.geojson",
+   "metadata": "https://data.cityofnewyork.us/api/views/5zhs-2jue",
+   "date": "2026-12-01",
+   "rows": 21006,
+   "sha256": "55c6ac57a1d138cd3c607efe3bf652fae319efe2446f29589c2e9d73cf0734b1",
+   "file": "buildings.geojson"
+  },
+  "historical": {
+   "dataset": "NYC OTI Historic Building Footprints",
+   "url": "https://services6.arcgis.com/yG5s3afENB5iO9fj/arcgis/rest/services/BUILDING_HISTORIC_view/FeatureServer/0",
+   "metadata": "https://www.arcgis.com/home/item.html?id=780dd00c689f444cb20070185fada44d",
+   "date": "2026-11-29",
+   "rows": 2194,
+   "sha256": "76e72696a0f7efb1be6244f1bd47c6f7d71ee65811c3175d7d8c512490c310d2",
+   "file": "historical/historical_footprints.geojson"
+  },
+  "segment": {
+   "dataset": "Overture Transportation",
+   "release": "2026-11-18.0",
+   "rows": 29001,
+   "sha256": "9157f1c63864fb5c4f81f72fdea91643fedf394d8f03bf8cb4273dbc417bbb08",
+   "file": "segment.geojsonl"
+  },
+  "water": {
+   "dataset": "Overture Base",
+   "release": "2026-11-18.0",
+   "rows": 229,
+   "sha256": "63334cfc662624a1da03067a440be9e9e3fe05a953f79c44beaa8aa25a8276da",
+   "file": "water.geojsonl"
+  }
+ }
+}

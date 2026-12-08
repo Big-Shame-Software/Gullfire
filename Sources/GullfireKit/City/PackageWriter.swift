@@ -1,7 +1,8 @@
 import Foundation
 import simd
 
-/// A named building at least `landmarkMinHeight` tall, for route authoring and tests.
+/// A named building at least the map's landmark height tall (`landmarkMinHeight` unless the map's
+/// `raw/source.json` gives its own), for route authoring and tests.
 public struct Landmark: Codable, Sendable, Equatable {
     public var name: String
     public var east: Double
@@ -14,6 +15,8 @@ public struct Landmark: Codable, Sendable, Equatable {
 public enum PackageWriter {
     public static let waterSubtypes: Set<String> = ["river", "lake", "water", "canal"]
     public static let roadClasses: Set<String> = ["motorway", "trunk", "primary", "secondary", "tertiary", "residential"]
+    /// The default landmark height. A map may set its own in `raw/source.json` (`landmarkMinHeight`, from the
+    /// converter's city config), for cities whose defining buildings are lower than this (D-0055).
     public static let landmarkMinHeight = 150.0
     public static let gridCellSize = 4.0
     public static let groundMargin = 2000.0
@@ -37,6 +40,8 @@ public enum PackageWriter {
         let overtureRelease: String
         let attribution: String
         let licences: [Manifest.Licence]
+        /// Optional: the map's own landmark height in metres (D-0055). Absent in Overture-built maps.
+        let landmarkMinHeight: Double?
     }
 
     /// Reads `<cityDirectory>/raw` and writes solids.bin, lines.bin, obstacles.bin,
@@ -46,6 +51,11 @@ public enum PackageWriter {
         let raw = cityDirectory.appendingPathComponent("raw", isDirectory: true)
         let src = try JSONDecoder().decode(SourceFile.self,
                                            from: Data(contentsOf: raw.appendingPathComponent("source.json")))
+        let minLandmark = src.landmarkMinHeight ?? landmarkMinHeight
+        guard minLandmark > 0, minLandmark <= 1000 else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
+                "raw/source.json: landmarkMinHeight \(minLandmark) is outside 0 to 1000 m"])
+        }
         let frame = LocalFrame(lon0: src.origin.lon, lat0: src.origin.lat)
         let lo = frame.metres(lon: src.bbox.minLon, lat: src.bbox.minLat)
         let hi = frame.metres(lon: src.bbox.maxLon, lat: src.bbox.maxLat)
@@ -114,7 +124,7 @@ public enum PackageWriter {
                 try flushIfBig()
             }
             let top = hasParts ? (partTop[id] ?? 0) : rule.top
-            if top >= landmarkMinHeight,
+            if top >= minLandmark,
                let names = p["names"] as? [String: Any],
                let name = names["primary"] as? String, !name.isEmpty,
                let outer = polygons(geometry, frame).first?.first, !outer.isEmpty {
@@ -207,7 +217,7 @@ public enum PackageWriter {
 
         landmarks.sort { $0.heightM > $1.heightM }
         let landmarkData = try JSONEncoder.pretty.encode(LandmarkFile(formatVersion: 1,
-                                                                       minHeightM: landmarkMinHeight,
+                                                                       minHeightM: minLandmark,
                                                                        landmarks: landmarks))
         try landmarkData.write(to: cityDirectory.appendingPathComponent("landmarks.json"))
 

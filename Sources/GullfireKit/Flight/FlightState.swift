@@ -32,6 +32,8 @@ public struct ControlInput: Sendable, Equatable {
     public var roll: Double
     public var yaw: Double
     public var throttle: Double
+    /// True for a control the pilot is flying by hand (set by `Pilot.blended`); `step` then uses the manual time constants.
+    public var manualResponse = false
 
     public init(pitch: Double = 0, roll: Double = 0, yaw: Double = 0, throttle: Double = 0.5) {
         self.pitch = pitch
@@ -88,6 +90,17 @@ public struct FlightTuning: Sendable, Equatable {
     public var wingRoll = 0.5
     /// Boundary: how close to the package edge the aircraft turns back, metres.
     public var boundaryMargin = 400.0
+    /// Boundary: seconds the guard takes to take over the roll, and to hand it back (it does not switch in one step).
+    public var boundaryBlendTime = 1.5
+    /// Boundary: once on, the guard stays on until the heading's component along the edge's outward normal is below minus this
+    /// (0.3 is about 17 degrees inward of parallel to the edge), or the aircraft has left the margin.
+    public var boundaryRelease = 0.3
+    /// Autopilot roll: the largest bank rate the autopilot's own command may ask for, degrees per second (see `Autopilot.control`).
+    public var autopilotRollRate = 58.0
+    /// Bank and pitch time constants for hand flying (keys, mouse): quicker than the autopilot's, so the aircraft stops
+    /// soon after the pilot lets go. Used for a control with `manualResponse` set; the autopilot keeps `bankTimeConstant` and `pitchTimeConstant`.
+    public var manualBankTimeConstant = 0.25
+    public var manualPitchTimeConstant = 0.2
 
     public init() {}
 
@@ -128,13 +141,13 @@ public func step(_ s: FlightState, _ c: ControlInput, dt: Double, tuning t: Flig
     let yaw = clamp(c.yaw, -1, 1)
     let throttle = clamp(c.throttle, 0, 1)
 
-    let kBank = 1 - exp(-dt / t.bankTimeConstant)
+    let kBank = 1 - exp(-dt / (c.manualResponse ? t.manualBankTimeConstant : t.bankTimeConstant))
     n.bank = s.bank + (roll * t.rollLimit - s.bank) * kBank
 
     let turnRate = t.gravity * tan(n.bank) / max(s.speed, 1) + yaw * t.rudderRate
     n.heading = wrapTau(s.heading + turnRate * dt)
 
-    let kPitch = 1 - exp(-dt / t.pitchTimeConstant)
+    let kPitch = 1 - exp(-dt / (c.manualResponse ? t.manualPitchTimeConstant : t.pitchTimeConstant))
     n.pitch = s.pitch + (pitchIn * t.pitchLimit - s.pitch) * kPitch
 
     let targetSpeed = t.speedMin + throttle * t.speedRange

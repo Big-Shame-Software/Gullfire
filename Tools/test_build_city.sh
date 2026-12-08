@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for Tools/build_city.sh and Tools/build_chicago.sh: argument handling and the preflight.
+# Tests for Tools/build_city.sh, Tools/build_chicago.sh and Tools/build_steps.sh: argument handling and the preflight.
 # Nothing is downloaded or built. Every case uses --check-only with fake memory and disk values
 # (GULLFIRE_FAKE_RAM_GB, GULLFIRE_FAKE_FREE_GB).
 #
@@ -85,8 +85,8 @@ rm -rf "$BD"
 #    before it downloads anything, and says what --overture-release latest means (a fake catalogue, no network)
 run "--overture-release without a value exits 2" 2 8 100 "needs latest or a release id" "" chicago --overture-release
 FD="$(mktemp -d)"
-OUT="$(GULLFIRE_OVERTURE_RELEASES="2026-09-23.0,2026-11-18.0" uv run --quiet --with numpy --with shapely Tools/fetch_city.py chicago --out "$FD" 2>&1)"; CODE=$?
-if [ "$CODE" -eq 1 ] && echo "$OUT" | grep -q "2026-10-21.0 is no longer published" && echo "$OUT" | grep -q "Nothing was downloaded" \
+OUT="$(GULLFIRE_OVERTURE_RELEASES="2026-09-23.0,2026-12-16.0" uv run --quiet --with numpy --with shapely Tools/fetch_city.py chicago --out "$FD" 2>&1)"; CODE=$?
+if [ "$CODE" -eq 1 ] && echo "$OUT" | grep -q "2026-11-18.0 is no longer published" && echo "$OUT" | grep -q "Nothing was downloaded" \
    && echo "$OUT" | grep -q "latest builds from the newest release" && [ -z "$(find "$FD" -name '*.geojsonl' 2>/dev/null)" ]; then
     echo "ok   a release that is gone stops before downloading"; PASS=$((PASS+1))
 else
@@ -139,11 +139,11 @@ fi
 FK="$(mktemp -d)"; FB="$(mktemp -d)"
 mkdir -p "$FK/Chicago/raw"
 : > "$FK/Chicago/raw/building.geojsonl"
-printf '{"last_release": "2026-10-21.0"}\n' > "$FK/Chicago/raw/building.geojsonl.state"
+printf '{"last_release": "2026-11-18.0"}\n' > "$FK/Chicago/raw/building.geojsonl.state"
 : > "$FK/Chicago/raw/division_area.geojsonl"
 printf '#!/usr/bin/env bash\necho "$@" >> "$FB_LOG"\nout=""; prev=""\nfor a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done\n: > "$out"\n' > "$FB/overturemaps"
 chmod +x "$FB/overturemaps"
-OUT="$(PATH="$FB:$PATH" FB_LOG="$FB/log" GULLFIRE_OVERTURE_RELEASES="2026-10-21.0" uv run --quiet --with numpy --with shapely "$ROOT/Tools/fetch_city.py" chicago --out "$FK" --division-only 2>&1)"; CODE=$?
+OUT="$(PATH="$FB:$PATH" FB_LOG="$FB/log" GULLFIRE_OVERTURE_RELEASES="2026-11-18.0" uv run --quiet --with numpy --with shapely "$ROOT/Tools/fetch_city.py" chicago --out "$FK" --division-only 2>&1)"; CODE=$?
 if [ "$CODE" -eq 0 ] && [ -f "$FK/Chicago/raw/division.geojsonl" ] && grep -q -- "--type=division -o" "$FB/log" \
    && [ "$(grep -c -- "--type=" "$FB/log")" -eq 1 ]; then
     echo "ok   --division-only fetches division beside a present division_area"; PASS=$((PASS+1))
@@ -156,10 +156,10 @@ fi
 FK2="$(mktemp -d)"; FB2="$(mktemp -d)"
 mkdir -p "$FK2/Chicago/raw"
 : > "$FK2/Chicago/raw/building.geojsonl"
-printf '{"last_release": "2026-10-21.0"}\n' > "$FK2/Chicago/raw/building.geojsonl.state"
+printf '{"last_release": "2026-11-18.0"}\n' > "$FK2/Chicago/raw/building.geojsonl.state"
 printf '#!/usr/bin/env bash\nout=""; prev=""\nfor a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done\n: > "$out"\nexit 3\n' > "$FB2/overturemaps"
 chmod +x "$FB2/overturemaps"
-OUT="$(PATH="$FB2:$PATH" GULLFIRE_OVERTURE_RELEASES="2026-10-21.0" uv run --quiet --with numpy --with shapely "$ROOT/Tools/fetch_city.py" chicago --out "$FK2" --division-only 2>&1)"; CODE=$?
+OUT="$(PATH="$FB2:$PATH" GULLFIRE_OVERTURE_RELEASES="2026-11-18.0" uv run --quiet --with numpy --with shapely "$ROOT/Tools/fetch_city.py" chicago --out "$FK2" --division-only 2>&1)"; CODE=$?
 if [ "$CODE" -ne 0 ] && [ ! -e "$FK2/Chicago/raw/division.geojsonl" ] && [ ! -e "$FK2/Chicago/raw/division.geojsonl.partial" ]; then
     echo "ok   an interrupted download leaves neither the final file nor a partial"; PASS=$((PASS+1))
 else
@@ -167,6 +167,50 @@ else
 fi
 rm -rf "$FK2" "$FB2"
 rm -rf "$FK" "$FB"
+
+# m) Tools/build_steps.sh (steps 2 to 8, shared with the map converter): argument handling and the raw/ checks.
+#    These stop before any step runs, so nothing is built.
+STEPS="$ROOT/Tools/build_steps.sh"
+TARGET="$STEPS" run "build_steps: no folder exits 2 with the usage" 2 8 100 "build_steps.sh <city-dir>" ""
+TARGET="$STEPS" run "build_steps: an unknown option exits 2" 2 8 100 "unknown option: --nope" "" --nope
+TARGET="$STEPS" run "build_steps: two folders exit 2" 2 8 100 "only one city folder" "" a b
+TARGET="$STEPS" run "build_steps: a missing folder exits 2" 2 8 100 "is not a folder" "" /nonexistent-gullfire
+BS="$(mktemp -d)"
+mkdir -p "$BS/raw"
+TARGET="$STEPS" run "build_steps: no raw/source.json exits 1 and says how to make raw/" 1 8 100 "raw/source.json is missing" "convert_city.py" "$BS"
+echo '{}' > "$BS/raw/source.json"
+TARGET="$STEPS" run "build_steps: no river_chains.json exits 1" 1 8 100 "river_chains.json is missing" "" "$BS"
+rm -rf "$BS"
+# build_city.sh hands steps 2 to 8 to build_steps.sh, out of core for the wide maps.
+if grep -q '"$ROOT/Tools/build_steps.sh" "$CITY_DIR" $(\[ "$OUT_OF_CORE" -eq 1 \] && echo --out-of-core)' "$SCRIPT"; then
+    echo "ok    build_city.sh runs steps 2 to 8 through build_steps.sh"; PASS=$((PASS+1))
+else
+    echo "FAIL  build_city.sh runs steps 2 to 8 through build_steps.sh"; FAIL=$((FAIL+1))
+fi
+
+# r) nyc1976 is built by its own recipe (recipes.json "builder"): --labels does not apply; a build hands over to
+#    Tools/build_nyc1976.py and does not run fetch_city.py. A fake uv on PATH logs its arguments and makes the package
+#    folder, so nothing is downloaded or built.
+run "nyc1976 --labels exits 2: the recipe writes its labels" 2 8 100 "does not apply" "" nyc1976 --labels --check-only
+NB="$(mktemp -d)"; NF="$(mktemp -d)"
+printf '#!/usr/bin/env bash\necho "$@" >> "$NF_LOG"\nout=""; prev=""\nfor a in "$@"; do [ "$prev" = "--out" ] && out="$a"; prev="$a"; done\nmkdir -p "$out/New York 1976/raw"; : > "$out/New York 1976/manifest.json"\n' > "$NF/uv"
+chmod +x "$NF/uv"
+OUT="$(PATH="$NF:$PATH" NF_LOG="$NF/log" GULLFIRE_FAKE_RAM_GB=48 GULLFIRE_FAKE_FREE_GB=100 bash "$SCRIPT" nyc1976 --yes --no-install --build-dir "$NB" 2>&1 < /dev/null)"; CODE=$?
+if [ "$CODE" -eq 0 ] && grep -q -- "Tools/build_nyc1976.py --yes --out $NB" "$NF/log" && ! grep -q "fetch_city.py" "$NF/log" \
+   && echo "$OUT" | grep -q "with its recipe"; then
+    echo "ok   nyc1976 hands the build to its recipe, not fetch_city.py"; PASS=$((PASS+1))
+else
+    echo "FAIL nyc1976 hands the build to its recipe, not fetch_city.py (exit $CODE)"; echo "$OUT" | sed 's/^/     /'
+    [ -f "$NF/log" ] && sed 's/^/     log: /' "$NF/log"; FAIL=$((FAIL+1))
+fi
+rm -rf "$NB" "$NF"
+# s) the recipe's own --check-only reads the bundled recipe and fetches nothing (standard library only)
+OUT="$(python3 -I "$ROOT/Tools/build_nyc1976.py" --check-only 2>&1)"; CODE=$?
+if [ "$CODE" -eq 0 ] && echo "$OUT" | grep -q "20165 roster rows" && echo "$OUT" | grep -q "data.cityofnewyork.us"; then
+    echo "ok   build_nyc1976.py --check-only reads the recipe"; PASS=$((PASS+1))
+else
+    echo "FAIL build_nyc1976.py --check-only reads the recipe (exit $CODE)"; echo "$OUT" | sed 's/^/     /'; FAIL=$((FAIL+1))
+fi
 
 echo ""
 echo "$PASS passed, $FAIL failed"

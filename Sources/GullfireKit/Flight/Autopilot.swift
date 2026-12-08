@@ -105,12 +105,21 @@ public enum Autopilot {
         // A narrow window (1 km either side of the last index): a route that passes over itself must not look nearer on its other leg.
         let here = route.nearestIndex(east: s.east, north: s.north, hint: hint, window: Autopilot.trackingWindow)
         let ahead = Int((lookahead(speed: s.speed) / route.spacing).rounded())
-        let aim = route.samples[(here + ahead) % route.count]
+        let aim = route.samples[route.wrap(here + ahead)]
 
         // Roll: heading error to the aim point, scaled so a 35° error is full roll.
         let desired = atan2(aim.east - s.east, aim.north - s.north)
         let headingError = wrapPi(desired - s.heading)
-        let roll = clamp(headingError / bankLimit, -1, 1)
+        var roll = clamp(headingError / bankLimit, -1, 1)
+        // Rate limit on the command: bank follows the command with the time constant, so its rate is (command - bank) / time constant.
+        // Keeping the command within `reach` of the bank now keeps the bank rate at or under `autopilotRollRate`, so a reversal
+        // (the aim point jumping to the other side) swings the bank at a steady rate instead of at up to 150 deg/s. A pure function of
+        // the state, so it needs no memory; it applies to this command only, never to avoidance, the boundary guard or the pilot.
+        if t.autopilotRollRate > 0 {
+            let reach = t.autopilotRollRate * Double.pi / 180 * t.bankTimeConstant / t.rollLimit
+            let bankNow = s.bank / t.rollLimit
+            roll = clamp(clamp(roll, bankNow - reach, bankNow + reach), -1, 1)
+        }
 
         // Pitch: altitude error at the target altitude over the aim point, full pitch at 60 m. With no obstacles the
         // roof is taken as the route's own altitude, which reads the sample as a street.
@@ -126,7 +135,7 @@ public enum Autopilot {
             let last = Int((1000 / route.spacing).rounded())
             var k = 0
             while k <= last {
-                let index = (here + k) % route.count
+                let index = route.wrap(here + k)
                 let sm = route.samples[index]
                 let roof = roofs?.roof(index: index, sample: sm, obstacles: obstacles)
                     ?? roofHeight(east: sm.east, north: sm.north, radius: 60, obstacles: obstacles)
@@ -150,11 +159,10 @@ public enum Autopilot {
             let here0 = route.samples[here]
             let alongHere = min(max(((s.east - here0.east) * here0.tangentEast + (s.north - here0.north) * here0.tangentNorth) / route.spacing, -1), 1)
             func altitudeAt(_ index: Double) -> Double {
-                let n = route.count
                 let lower = Int(index.rounded(.down))
                 let fraction = index - Double(lower)
-                let a = route.samples[((lower % n) + n) % n].altitude
-                let b = route.samples[(((lower + 1) % n) + n) % n].altitude
+                let a = route.samples[route.wrap(lower)].altitude
+                let b = route.samples[route.wrap(lower + 1)].altitude
                 return a + (b - a) * fraction
             }
             let hereIndex = Double(here) + alongHere
@@ -170,7 +178,7 @@ public enum Autopilot {
         // Speed: the waypoint speed, capped by the tightest curve in the next 300 m (8.4).
         var tightest = route.samples[here].radius
         for k in 0...Int(300 / route.spacing) {
-            tightest = min(tightest, route.samples[(here + k) % route.count].radius)
+            tightest = min(tightest, route.samples[route.wrap(here + k)].radius)
         }
         let curveCap = (t.gravity * tightest * tan(30 * Double.pi / 180)).squareRoot()
         let target = min(aim.speed, curveCap)
@@ -241,7 +249,7 @@ extension Autopilot {
                             obstacles: ObstacleSource, glide: Bool, roofs: NearRoofCache? = nil) -> Int? {
         guard route.count > 0 else { return nil }
         for i in 0..<count {
-            let k = (k0 + offset + i * stride) % route.count
+            let k = route.wrap(k0 + offset + i * stride)
             let sm = route.samples[k]
             if glide {
                 let dE = sm.east - s.east, dN = sm.north - s.north
@@ -437,10 +445,10 @@ public struct Pilot: Sendable, Equatable {
     /// The control this step: manual, the autopilot, or a blend of the two.
     public func blended(manual: ControlInput, auto: ControlInput) -> ControlInput {
         switch mode {
-        case .manual where blend >= 1:
-            return manual
         case .manual:
-            return manual
+            var m = manual
+            m.manualResponse = true
+            return m
         case .auto:
             let t = blend, m = 1 - t
             return ControlInput(pitch: manual.pitch * m + auto.pitch * t,

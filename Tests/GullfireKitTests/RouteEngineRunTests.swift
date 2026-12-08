@@ -200,8 +200,8 @@ struct EndlessEntryTests {
             }
             let s = sim.current
             minClearance = min(minClearance, s.altitude - Double(city.obstacleHeight(east: s.east, north: s.north)))
-            if let stretch { closest = min(closest, StreetPicker.distance(from: SIMD2(s.east, s.north), to: stretch)) }
-            if let other { closestOther = min(closestOther, StreetPicker.distance(from: SIMD2(s.east, s.north), to: other)) }
+            if let stretch { closest = min(closest, stretch.distance(from: SIMD2(s.east, s.north))) }
+            if let other { closestOther = min(closestOther, other.distance(from: SIMD2(s.east, s.north))) }
         }
         return (sim.nudges, minClearance, wasHandBack, closest, closestOther)
     }
@@ -253,7 +253,7 @@ extension EndlessEntryTests {
                 guard s.canStart(reversed: false), let head = s.first else { return nil }
                 // The nearest point is no farther than the head plus the stretch's length, so far stretches can be skipped cheaply.
                 if hypot(head.x - here.x, head.y - here.y) - s.length > 5000 { return nil }
-                let d = StreetPicker.distance(from: here, to: s)
+                let d = s.distance(from: here)
                 return d >= 800 && d <= 5000 ? (s, d) : nil
             }.sorted { $0.distance < $1.distance }
             let n = candidates.count

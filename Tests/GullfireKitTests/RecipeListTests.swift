@@ -40,16 +40,22 @@ struct RecipeListTests {
         #expect(empty.displayName(forFolder: "Anything") == "Anything")
     }
 
-    @Test func shippedFileHasTheFourIdsWithAllFields() throws {
+    @Test func shippedFileHasTheFiveIdsWithAllFields() throws {
         let list = try RecipeList.load(Self.recipesURL)
-        #expect(list.recipes.map(\.id) == ["chicago", "chicagowide", "chicagocity", "cookcounty"])
+        #expect(list.recipes.map(\.id) == ["chicago", "chicagowide", "chicagocity", "cookcounty", "nyc1976"])
+        // NYC 1976 (N5b) is built by its own recipe script; the app reads it like the others and builds it with the same command.
+        let nyc = try #require(list.recipes.first { $0.id == "nyc1976" })
+        #expect(nyc.folder == "New York 1976")
+        #expect(nyc.displayName == "NYC 1976 (approximate)")
+        #expect(nyc.command == "Tools/build_city.sh nyc1976")
+        #expect(!nyc.outOfCore)
         let county = try #require(list.recipes.first { $0.id == "cookcounty" })
         #expect(county.folder == "CookCounty")
         #expect(county.downloadMB == 2600)
         #expect(county.diskGB == 9.5)
         #expect(county.freeDiskGB == 24)
         #expect(county.minRamGB == 16)
-        #expect(county.buildPeakGB == 6.5)
+        #expect(county.buildPeakGB == 7.5)
         #expect(county.approxMinutes == 40)
         #expect(county.outOfCore)
         let chicago = try #require(list.recipes.first { $0.id == "chicago" })

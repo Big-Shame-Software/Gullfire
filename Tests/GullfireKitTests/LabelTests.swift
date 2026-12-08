@@ -34,31 +34,16 @@ private func street(_ name: String, _ e: Double, _ n: Double) -> Labels.Street {
     Labels.Street(name: name, full: name.capitalized, tier: 1, e: e, n: n)
 }
 
-@Suite("Label levels and key")
+/// The old four L presets went with L1 (D-0079); the switches are tested in `LabelSwitchesTests`. The L key stays.
+private extension LabelSwitches {
+    /// The three old presets, as switch sets, for the placement tests below (they test placement, not the presets).
+    static let landmarksOnly = LabelSwitches(landmarks: true)
+    static let landmarksStreets = LabelSwitches(streets: true, landmarks: true)
+    static let threeD = LabelSwitches(streets: true, landmarks: true, neighbourhoods: true)
+}
+
+@Suite("Label key")
 struct LabelLevelTests {
-    @Test func lCyclesOffLandmarksStreetsAreasAndBack() {
-        var level = LabelLevel.off
-        var seen: [LabelLevel] = []
-        for _ in 0..<5 {
-            level = level.next
-            seen.append(level)
-        }
-        #expect(seen == [.landmarks, .landmarksStreets, .all, .off, .landmarks])
-    }
-
-    @Test func eachLevelShowsWhatItSays() {
-        #expect(!LabelLevel.off.showsLandmarks)
-        #expect(LabelLevel.landmarks.showsLandmarks && !LabelLevel.landmarks.showsStreets && !LabelLevel.landmarks.showsAreas)
-        #expect(LabelLevel.landmarksStreets.showsStreets && !LabelLevel.landmarksStreets.showsAreas)
-        #expect(LabelLevel.all.showsStreets && LabelLevel.all.showsAreas && LabelLevel.all.showsLandmarks)
-    }
-
-    @Test func noticeNamesTheLevel() {
-        #expect(LabelLevel.landmarksStreets.notice == "LABELS: LANDMARKS + STREETS")
-        #expect(LabelLevel.off.notice == "LABELS: OFF")
-        #expect(LabelLevel.all.notice == "LABELS: LANDMARKS + STREETS + AREAS")
-    }
-
     @Test func lWithoutModifiersStepsTheLabelsAndCommandControlOptionDoNot() {
         #expect(LabelKey.key == "l")
         #expect(LabelKey.stepsLabels(key: "l", command: false, control: false, option: false))
@@ -157,10 +142,10 @@ struct LabelNameTests {
 struct LabelPlacementTests {
     private let W = 2560.0, H = 1440.0
 
-    private func place(_ set: LabelSet, _ level: LabelLevel, _ cam: Camera, obstacles: [CGRect] = []) -> [PlacedLabel] {
+    private func place(_ set: LabelSet, _ labels: LabelSwitches, _ cam: Camera, obstacles: [CGRect] = []) -> [PlacedLabel] {
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
-        placer.place(set: set, level: level, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: obstacles,
+        placer.place(set: set, labels: labels, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: obstacles,
                      metrics: fixedMetrics, out: &out)
         return out
     }
@@ -183,7 +168,7 @@ struct LabelPlacementTests {
 
     @Test func aLandmarkAheadIsPlacedAboveItsBuildingTopWithAStem() throws {
         let set = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "Willis Tower", e: 0, n: -1000, heightM: 442)], excluded: [])
-        let out = place(set, .landmarks, camera(east: 0, north: 0, height: 10, lookNorth: -1000))
+        let out = place(set, .landmarksOnly, camera(east: 0, north: 0, height: 10, lookNorth: -1000))
         let label = try #require(out.first)
         #expect(label.kind == .landmark && label.text == "WILLIS TOWER")
         #expect(label.border != nil && label.stem != nil)
@@ -196,7 +181,7 @@ struct LabelPlacementTests {
 
     @Test func distanceLimitsDropLabelsOutsideTheirBands() {
         let landmarks = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "FAR", e: 0, n: -7000, heightM: 100)], excluded: [])
-        #expect(place(landmarks, .landmarks, camera(east: 0, north: 0, height: 10, lookNorth: -7000)).isEmpty)
+        #expect(place(landmarks, .landmarksOnly, camera(east: 0, north: 0, height: 10, lookNorth: -7000)).isEmpty)
 
         let labels = Labels(format: 1, streets: [street("NEAR MILE", 0, -1300)], landmarks: [], areas: [], areaCredits: nil)
         let streets = LabelSet(labels: labels, landmarks: [], excluded: [])
@@ -206,15 +191,15 @@ struct LabelPlacementTests {
         let areas = Labels(format: 1, streets: [], landmarks: [], areas: [Labels.Area(name: "LOOP", kind: "macrohood", e: 0, n: -500)],
                            areaCredits: nil)
         let near = LabelSet(labels: areas, landmarks: [], excluded: [])
-        #expect(place(near, .all, camera(east: 0, north: 0, height: 150, lookNorth: -500)).isEmpty)
+        #expect(place(near, .threeD, camera(east: 0, north: 0, height: 150, lookNorth: -500)).isEmpty)
     }
 
     @Test func aLabelFadesOverTheLastFifthOfItsLimit() throws {
         // The fade starts at 80% of the 6000 m limit (4800 m) and reaches zero at 6000 m. At 4000 m: full. At 5400 m: half.
         let full = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "L1", e: 0, n: -4000, heightM: 0)], excluded: [])
         let half = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "L2", e: 0, n: -5400, heightM: 0)], excluded: [])
-        let a = try #require(place(full, .landmarks, camera(east: 0, north: 0, height: 0, lookNorth: -4000)).first)
-        let b = try #require(place(half, .landmarks, camera(east: 0, north: 0, height: 0, lookNorth: -5400)).first)
+        let a = try #require(place(full, .landmarksOnly, camera(east: 0, north: 0, height: 0, lookNorth: -4000)).first)
+        let b = try #require(place(half, .landmarksOnly, camera(east: 0, north: 0, height: 0, lookNorth: -5400)).first)
         #expect(abs(a.opacity - 1) < 1e-6)
         #expect(abs(b.opacity - 0.5) < 0.01)
     }
@@ -231,15 +216,15 @@ struct LabelPlacementTests {
 
     @Test func noLabelsAtLevelOff() {
         let set = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "X", e: 0, n: -500, heightM: 100)], excluded: [])
-        #expect(place(set, .off, camera(east: 0, north: 0, height: 10, lookNorth: -500)).isEmpty)
+        #expect(place(set, LabelSwitches(), camera(east: 0, north: 0, height: 10, lookNorth: -500)).isEmpty)
     }
 
     @Test func overlayRectanglesAreObstacles() throws {
         let set = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "Willis Tower", e: 0, n: -1000, heightM: 442)], excluded: [])
         let cam = camera(east: 0, north: 0, height: 10, lookNorth: -1000)
-        let free = try #require(place(set, .landmarks, cam).first)
+        let free = try #require(place(set, .landmarksOnly, cam).first)
         // A strip over the whole label blocks it.
-        let blocked = place(set, .landmarks, cam, obstacles: [free.occupied.insetBy(dx: -10, dy: -10)])
+        let blocked = place(set, .landmarksOnly, cam, obstacles: [free.occupied.insetBy(dx: -10, dy: -10)])
         #expect(blocked.isEmpty)
     }
 
@@ -247,7 +232,7 @@ struct LabelPlacementTests {
         let set = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "Willis Tower", e: 0, n: -1000, heightM: 442)], excluded: [])
         let cam = camera(east: 0, north: 0, height: 10, lookNorth: -1000)
         let strip = CGRect(x: 0, y: 0, width: W, height: H)   // the whole window
-        #expect(place(set, .landmarks, cam, obstacles: [strip]).isEmpty)
+        #expect(place(set, .landmarksOnly, cam, obstacles: [strip]).isEmpty)
     }
 
     /// Hysteresis: a label on screen keeps its place over a new one of the same priority, even when the new one is nearer.
@@ -258,11 +243,11 @@ struct LabelPlacementTests {
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
         // Frame 1: ALPHA is the nearer, so it is placed and BETA (on top of it) is not.
-        placer.place(set: set, level: .landmarksStreets, camera: camera(east: 100, north: -500, height: 10, lookNorth: 0),
+        placer.place(set: set, labels: .landmarksStreets, camera: camera(east: 100, north: -500, height: 10, lookNorth: 0),
                      drawableWidth: W, drawableHeight: H, obstacles: [], metrics: fixedMetrics, out: &out)
         #expect(out.map(\.text) == ["ALPHA ST"])
         // Frame 2: BETA is now nearer; ALPHA is on screen, so it keeps its place.
-        placer.place(set: set, level: .landmarksStreets, camera: camera(east: 110, north: -500, height: 10, lookNorth: 0),
+        placer.place(set: set, labels: .landmarksStreets, camera: camera(east: 110, north: -500, height: 10, lookNorth: 0),
                      drawableWidth: W, drawableHeight: H, obstacles: [], metrics: fixedMetrics, out: &out)
         #expect(out.map(\.text) == ["ALPHA ST"])
         #expect(placer.shownIDs == [LabelPlacer.id(.street, index: 0)])
@@ -275,8 +260,8 @@ struct LabelPlacementTests {
     }
 
     /// The invariants of one frame: inside the drawable, clear of the overlays and of each other by the margin, within
-    /// the caps, and only the kinds the level shows.
-    static func checkFrame(_ out: [PlacedLabel], level: LabelLevel, obstacles: [CGRect], W: Double, H: Double, frame: Int) {
+    /// the caps, and only the kinds the switches show.
+    static func checkFrame(_ out: [PlacedLabel], labels: LabelSwitches, obstacles: [CGRect], W: Double, H: Double, frame: Int) {
         let margin = LabelPlacer.marginPt * H / 1440
         var counts = [LabelKind: Int]()
         for (i, a) in out.enumerated() {
@@ -293,9 +278,9 @@ struct LabelPlacementTests {
         for kind in LabelKind.allCases {
             #expect((counts[kind] ?? 0) <= kind.cap, "frame \(frame): cap for \(kind)")
         }
-        if !level.showsAreas { #expect(counts[.area] == nil, "frame \(frame): areas at \(level)") }
-        if !level.showsStreets { #expect(counts[.street] == nil, "frame \(frame): streets at \(level)") }
-        if !level.showsLandmarks { #expect(counts[.landmark] == nil, "frame \(frame): landmarks at off") }
+        for kind in LabelKind.allCases where !labels.kinds.contains(kind) {
+            #expect(counts[kind] == nil, "frame \(frame): \(kind) shown with \(labels)")
+        }
     }
 
     /// The invariants on 1,000 random frames over a synthetic map of every kind, with a fixed seed.
@@ -337,11 +322,11 @@ struct LabelPlacementTests {
                              lookEast: e + Double.random(in: -300...300, using: &rng),
                              lookNorth: n - 400 + Double.random(in: -300...300, using: &rng))
             let obstacles = overlays(W: W, H: H)
-            let level = LabelLevel.allCases[frame % 4]
-            placer.place(set: set, level: level, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: obstacles,
+            let labels = LabelSwitches.all32[frame % 32]
+            placer.place(set: set, labels: labels, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: obstacles,
                          elapsed: 1.0 / 60, heightAt: heightAt, metrics: fixedMetrics, out: &out)
             placedTotal += out.count
-            checkFrame(out, level: level, obstacles: obstacles, W: W, H: H, frame: frame)
+            checkFrame(out, labels: labels, obstacles: obstacles, W: W, H: H, frame: frame)
         }
         return (placedTotal, count)
     }
@@ -370,7 +355,7 @@ struct LabelFrameTests {
         let set = LabelSet(labels: nil, landmarks: [Labels.Landmark(name: "Willis Tower", e: 0, n: -1000, heightM: 442)], excluded: [])
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
-        placer.place(set: set, level: .landmarks, camera: camera(east: 0, north: 0, height: 10, lookNorth: -1000),
+        placer.place(set: set, labels: .landmarksOnly, camera: camera(east: 0, north: 0, height: 10, lookNorth: -1000),
                      drawableWidth: 2560, drawableHeight: 1440, obstacles: [], metrics: fixedMetrics, out: &out)
         var rects: [TextRect] = [], runs: [TextRun] = []
         LabelFrame.make(out, ink: SIMD3(1, 1, 1), rects: &rects, runs: &runs)
@@ -388,7 +373,7 @@ struct LabelFrameTests {
         let set = LabelSet(labels: labels, landmarks: [], excluded: [])
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
-        placer.place(set: set, level: .all, camera: camera(east: 0, north: 0, height: 150, lookNorth: -1000),
+        placer.place(set: set, labels: .threeD, camera: camera(east: 0, north: 0, height: 150, lookNorth: -1000),
                      drawableWidth: 2560, drawableHeight: 1440, obstacles: [], metrics: fixedMetrics, out: &out)
         var rects: [TextRect] = [], runs: [TextRun] = []
         LabelFrame.make(out, ink: SIMD3(1, 1, 1), rects: &rects, runs: &runs)
@@ -425,10 +410,10 @@ struct LabelVisibilityTests {
         let wall: (Double, Double) -> Float = { e, _ in (e >= 40 && e <= 60) ? 300 : 0 }
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 1, heightAt: wall, metrics: metrics, out: &out)
         #expect(out.isEmpty)
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 1, heightAt: { _, _ in 0 }, metrics: metrics, out: &out)
         #expect(out.count == 1)
     }
@@ -439,11 +424,11 @@ struct LabelVisibilityTests {
         let cam = Camera(eye: SIMD3(0, 10, 0), target: SIMD3(0, 10, 100))
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 0.125, metrics: metrics, out: &out)
         let label = try #require(out.first)
         #expect(abs(label.opacity - 0.5) < 0.01)
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 0.25, metrics: metrics, out: &out)
         #expect(abs((out.first?.opacity ?? 0) - 1) < 0.01)
     }
@@ -455,13 +440,13 @@ struct LabelVisibilityTests {
         let wall: (Double, Double) -> Float = { e, _ in (e >= 40 && e <= 60) ? 300 : 0 }
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 1, metrics: metrics, out: &out)
         #expect(out.count == 1)
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 0.125, heightAt: wall, metrics: metrics, out: &out)
         #expect(abs((out.first?.opacity ?? 0) - 0.5) < 0.01)
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 0.25, heightAt: wall, metrics: metrics, out: &out)
         #expect(out.isEmpty)
     }
@@ -491,10 +476,10 @@ struct LabelVisibilityTests {
                                                                     heightM: target.heightM)], excluded: [])
         let placer = LabelPlacer()
         var out: [PlacedLabel] = []
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 1, heightAt: { Float(package.obstacleHeight(east: $0, north: $1)) }, metrics: metrics, out: &out)
         #expect(out.isEmpty, "the label behind Willis Tower should be hidden")
-        placer.place(set: set, level: .landmarks, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
+        placer.place(set: set, labels: .landmarksOnly, camera: cam, drawableWidth: W, drawableHeight: H, obstacles: [],
                      elapsed: 1, heightAt: { _, _ in 0 }, metrics: metrics, out: &out)
         #expect(out.count == 1, "the same camera with nothing in the way shows it")
     }
@@ -516,7 +501,7 @@ struct LabelVisibilityTests {
         for area in set.areas.prefix(80) {
             let cam = Camera(eye: SIMD3(Float(area.e), 300, Float(-(area.n - 1500))),
                              target: SIMD3(Float(area.e), 150, Float(-area.n)))
-            placer.place(set: set, level: .all, camera: cam, drawableWidth: 2560, drawableHeight: 1440, obstacles: [],
+            placer.place(set: set, labels: .threeD, camera: cam, drawableWidth: 2560, drawableHeight: 1440, obstacles: [],
                          elapsed: 1, heightAt: { Float(package.obstacleHeight(east: $0, north: $1)) },
                          metrics: metrics, out: &out)
             let stage = placer.stages[LabelKind.area.rawValue]

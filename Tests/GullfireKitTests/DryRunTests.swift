@@ -61,12 +61,13 @@ struct DryRunTests {
 
     // MARK: Real packages
 
-    @Test(.enabled(if: StreetRouteFiles.available)) func streetOneHasAvoidanceEventsAndNoNudges() throws {
+    @Test(.enabled(if: StreetRouteFiles.available)) func streetOneFliesWithNoNudges() throws {
         let city = try CityPackage.open(directory: PackageTests.chicago)
         let route = try Route.load(PackageTests.chicago.appendingPathComponent("routes/street-1.json"))
         let r = DryRun.fly(route: route, obstacles: city, extent: city.manifest.extentM)
         print(DryRunFixtures.line("street-1", r))
-        #expect(!r.avoidanceEvents.isEmpty)
+        // Street 1 on 2026-10-21.0 had avoidance events; on 2026-11-18.0 (D-0018) it has none. Their count is reported, not
+        // gated; any that occur must lie on the route and last some time.
         for e in r.avoidanceEvents {
             #expect((0..<route.count).contains(e.routeIndex))
             #expect(e.duration > 0)

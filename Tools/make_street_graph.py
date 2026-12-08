@@ -2,8 +2,9 @@
 """Writes <city>/streets.json: the vetted straight stretches of a city package.
 
 Uses the generator's own candidate search (make_street_routes.find_candidates), unchanged, with the same
-default arguments as Spikes/engine/scale_count.py. Each stretch is open, straight, at least 600 m, and clear
-at 15 m altitude. The file is optional; the app reads it when present.
+default arguments as Spikes/engine/scale_count.py, except a shorter minimum and a looser bend (class A below). Each
+stretch is open, at least 300 m long, within 30 m of a straight line between its ends, and clear at 15 m altitude.
+The file is optional; the app reads it when present.
 
 Usage (from the repo root):
   uv run --offline --with numpy --with shapely python -I Tools/make_street_graph.py <city folder> [--max-gb 12]
