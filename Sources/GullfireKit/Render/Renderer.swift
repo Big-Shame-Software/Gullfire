@@ -75,6 +75,9 @@ private final class FrameSlot {
     /// The boundary globe (B1): its uniforms and table, the table's points bound by `loadGlobe`.
     var globeUniforms: MTLBuffer?
     var globeTable: MTL4ArgumentTable?
+    /// A terrain package's dot field: its uniforms and table, the table's points bound at init. Nil for a city.
+    var terrainDotUniforms: MTLBuffer?
+    var terrainDotTable: MTL4ArgumentTable?
 
     init(allocator: MTL4CommandAllocator, commandBuffer: MTL4CommandBuffer, uniforms: [MTLBuffer],
          solidTable: MTL4ArgumentTable, lineTables: [MTL4ArgumentTable],
@@ -116,6 +119,20 @@ public final class Renderer {
     private let solidPipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
     private let pointPipeline: MTLRenderPipelineState
+    /// Terrain packages only: the dot field's pipeline, buffer and count. Nil and 0 for a city.
+    private let terrainDotPipeline: MTLRenderPipelineState?
+    private let terrainDotBuffer: MTLBuffer?
+    private let terrainDotCount: Int
+    /// Number of line groups drawn: the five `LineGroup`s for a city, the manifest's `terrainLines` for terrain.
+    private let isTerrain: Bool
+    private let terrainGroups: [Manifest.LineGroupRange]
+    /// The dot field's lightness (the palette's line colour times this): E7 by default (the owner's choice for the 3D view, D-0094), `TerrainStyle.dotLightnessDim` for E8.
+    public var terrainDotLightness: Float = TerrainStyle.dotLightness
+    #if DEBUG
+    /// Demo only (TM2b): overrides the lightness and the width scale of each terrain line group, in the manifest's order. Nil (the
+    /// default) draws the TerrainStyle look. Compiled out of release builds.
+    public var debugTerrainLineStyle: [(lightness: Float, width: Float)]?
+    #endif
     private let depthWrite: MTLDepthStencilState
     private let depthRead: MTLDepthStencilState
     private let solidBuffer: MTLBuffer
@@ -152,6 +169,11 @@ public final class Renderer {
     public var mapLabels: LabelSwitches {
         get { corner.labels }
         set { corner.labels = newValue }
+    }
+    /// The open map's own landmarks, drawn as names on the corner and full map under the Landmarks switch (P1b). Set by the app.
+    public var mapOwnLandmarks: [OwnLandmark] {
+        get { corner.ownLandmarkList }
+        set { corner.setOwnLandmarks(newValue) }
     }
     /// True while the map is on at full size: the frame is drawn in two passes, the scene into this slot's frame texture, then that
     /// frame dimmed behind the map and shrunk into the preview (M2b).
@@ -271,6 +293,10 @@ public final class Renderer {
         guard let device = MTLCreateSystemDefaultDevice() else { throw RenderError.noDevice }
         self.device = device
         self.city = city
+        let terrain = city.isTerrain
+        isTerrain = terrain
+        let groups = terrain ? (city.manifest.terrainLines ?? []) : []
+        terrainGroups = groups
         self.width = width
         self.height = height
         self.offscreen = offscreen
@@ -282,7 +308,7 @@ public final class Renderer {
 
         let library: MTLLibrary
         do {
-            library = try device.makeLibrary(source: Shaders.source, options: nil)
+            library = try device.makeLibrary(source: terrain ? Shaders.source + Shaders.terrainSource : Shaders.source, options: nil)
         } catch {
             throw RenderError.shaderCompile("\(error)")
         }
@@ -319,6 +345,7 @@ public final class Renderer {
         solidPipeline = try pipeline("solidV", "solidF", blendLines: false)
         linePipeline = try pipeline("lineV", "lineF", blendLines: true)
         pointPipeline = try pipeline("pointV", "pointF", blendLines: true)
+        terrainDotPipeline = terrain ? try pipeline("terrainPointV", "pointF", blendLines: true) : nil
         milestones.append(("pipelines built", CACurrentMediaTime()))
         checkpoint("pipelines built")
         let residencySet = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
@@ -341,6 +368,15 @@ public final class Renderer {
 
         solidBuffer = try Renderer.sharedBuffer(city.solids, device: device)
         lineBuffer = try Renderer.sharedBuffer(city.lines, device: device)
+        let dotBuffer: MTLBuffer?
+        if terrain, let points = city.points, points.count > 0 {
+            dotBuffer = try Renderer.sharedBuffer(points, device: device)
+            terrainDotCount = points.count / 16
+        } else {
+            dotBuffer = nil
+            terrainDotCount = 0
+        }
+        terrainDotBuffer = dotBuffer
 
         let tableDescriptor = MTL4ArgumentTableDescriptor()
         tableDescriptor.maxBufferBindCount = 2
@@ -351,7 +387,7 @@ public final class Renderer {
                 throw RenderError.gpu("could not create a command allocator or buffer")
             }
             var uniforms: [MTLBuffer] = []
-            for _ in 0...LineGroup.allCases.count {
+            for _ in 0...max(LineGroup.allCases.count, groups.count) {
                 guard let buffer = device.makeBuffer(length: MemoryLayout<Uniforms>.stride, options: .storageModeShared) else {
                     throw RenderError.gpu("could not create a uniform buffer")
                 }
@@ -361,11 +397,17 @@ public final class Renderer {
             solidTable.setAddress(solidBuffer.gpuAddress, index: 0)
             solidTable.setAddress(uniforms[0].gpuAddress, index: 1)
             var lineTables: [MTL4ArgumentTable] = []
-            for group in LineGroup.allCases {
+            for group in LineGroup.allCases where !terrain {
                 let table = try device.makeArgumentTable(descriptor: tableDescriptor)
                 let first = city.manifest.lineGroups[group.rawValue].first
                 table.setAddress(lineBuffer.gpuAddress + UInt64(first * 24), index: 0)
                 table.setAddress(uniforms[1 + group.rawValue].gpuAddress, index: 1)
+                lineTables.append(table)
+            }
+            for (i, group) in groups.enumerated() {
+                let table = try device.makeArgumentTable(descriptor: tableDescriptor)
+                table.setAddress(lineBuffer.gpuAddress + UInt64(group.first * 24), index: 0)
+                table.setAddress(uniforms[1 + i].gpuAddress, index: 1)
                 lineTables.append(table)
             }
             var aircraftUniforms: [MTLBuffer] = []
@@ -389,6 +431,16 @@ public final class Renderer {
             globeTable.setAddress(globeUniforms.gpuAddress, index: 1)
             slot.globeUniforms = globeUniforms
             slot.globeTable = globeTable
+            if let terrainDotBuffer = dotBuffer {
+                guard let dotUniforms = device.makeBuffer(length: MemoryLayout<GlobeUniforms>.stride, options: .storageModeShared) else {
+                    throw RenderError.gpu("could not create the terrain dots' uniform buffer")
+                }
+                let dotTable = try device.makeArgumentTable(descriptor: tableDescriptor)
+                dotTable.setAddress(terrainDotBuffer.gpuAddress, index: 0)
+                dotTable.setAddress(dotUniforms.gpuAddress, index: 1)
+                slot.terrainDotUniforms = dotUniforms
+                slot.terrainDotTable = dotTable
+            }
             built.append(slot)
         }
         slots = built
@@ -397,8 +449,10 @@ public final class Renderer {
         target = try OffscreenTarget(device: device, width: width, height: height, makeResolve: offscreen)
 
         var allocations: [MTLAllocation] = [solidBuffer, lineBuffer]
+        if let dotBuffer { allocations.append(dotBuffer) }
         for slot in built {
             allocations += slot.uniforms + slot.aircraftUniforms
+            if let dotUniforms = slot.terrainDotUniforms { allocations.append(dotUniforms) }
             if let globeUniforms = slot.globeUniforms { allocations.append(globeUniforms) }
         }
         residencySet.addAllocations(allocations + target.allocations + corner.allocations + text.allocations)
@@ -557,6 +611,26 @@ public final class Renderer {
         let viewport = SIMD2(Float(width), Float(height))
         let widthPx = 1.6 * Float(height) / 1440
         for (index, buffer) in slot.uniforms.enumerated() {
+            if isTerrain, index > 0 {
+                // Terrain line groups, in the manifest's order: "contour", then "index" (D-0094).
+                guard index <= terrainGroups.count else { continue }
+                let isIndex = terrainGroups[index - 1].name == "index"
+                #if DEBUG
+                // Demo only (TM2b): a style per terrain line group overrides the lightness and the width scale.
+                let styleOverride = debugTerrainLineStyle.flatMap { index - 1 < $0.count ? $0[index - 1] : nil }
+                let lightness = styleOverride?.lightness ?? (isIndex ? TerrainStyle.indexLightness : TerrainStyle.contourLightness)
+                let widthScale = styleOverride?.width ?? (isIndex ? TerrainStyle.indexWidth : TerrainStyle.contourWidth)
+                #else
+                let lightness = isIndex ? TerrainStyle.indexLightness : TerrainStyle.contourLightness
+                let widthScale = isIndex ? TerrainStyle.indexWidth : TerrainStyle.contourWidth
+                #endif
+                buffer.contents().storeBytes(
+                    of: Uniforms(vp: vp, viewport: viewport, widthPx: widthPx * widthScale, bias: 0.002,
+                                 color: SIMD4(palette.line * lightness, 1), fadeDist: TerrainStyle.lineFadeDist,
+                                 cutoff: activeDistance ?? drawDistance ?? 0, eye: camera.eye),
+                    as: Uniforms.self)
+                continue
+            }
             let colour: SIMD4<Float>
             if index == 0 {
                 colour = SIMD4(0, 0, 0, 1)
@@ -579,6 +653,16 @@ public final class Renderer {
             slot.aircraftUniforms[1].contents().storeBytes(
                 of: Uniforms(vp: mvp, viewport: viewport, widthPx: widthPx, bias: 0.002, color: SIMD4(palette.line, 1), fadeDist: 0),
                 as: Uniforms.self)
+        }
+
+        // A terrain package's dots: radiusPx is half the standard width (a 1x diameter); the shader scales it by the size step.
+        // fadeStart carries the draw distance (no fade): dots past it are dropped, as the tiles beyond it are.
+        if let buffer = slot.terrainDotUniforms {
+            buffer.contents().storeBytes(
+                of: GlobeUniforms(vp: vp, viewport: viewport, radiusPx: 0.5 * widthPx, fadeStart: activeDistance ?? drawDistance ?? 0,
+                                  color: SIMD4(palette.line * terrainDotLightness, 1), fadeFull: 0,
+                                  nearest: TerrainStyle.dotNearest, eye: camera.eye),
+                as: GlobeUniforms.self)
         }
 
         // The boundary globe (B1), only when shown: nothing is written or drawn otherwise.
@@ -670,7 +754,34 @@ public final class Renderer {
         }
         encoder.setRenderPipelineState(linePipeline)
         encoder.setDepthStencilState(depthRead)
-        for group in LineGroup.allCases where !skipLines {
+        if isTerrain {
+            for (g, range) in terrainGroups.enumerated() where !skipLines {
+                if tiled {
+                    let runs = lineRuns[g]
+                    guard !runs.isEmpty else { continue }
+                    encoder.setArgumentTable(slot.lineTables[g], stages: [.vertex, .fragment])
+                    for run in runs {
+                        encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4,
+                                               instanceCount: run.count, baseInstance: run.first - range.first)
+                        calls += 1
+                    }
+                } else {
+                    guard range.count > 0 else { continue }
+                    encoder.setArgumentTable(slot.lineTables[g], stages: [.vertex, .fragment])
+                    encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: range.count)
+                    calls += 1
+                }
+            }
+            if let dotPipeline = terrainDotPipeline, let table = slot.terrainDotTable, terrainDotCount > 0 {
+                // After the lines, before the globe: depth read only, so the ridges hide the dots behind them.
+                encoder.setRenderPipelineState(dotPipeline)
+                encoder.setArgumentTable(table, stages: [.vertex, .fragment])
+                encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: terrainDotCount)
+                encoder.setRenderPipelineState(linePipeline)
+                calls += 1
+            }
+        }
+        for group in LineGroup.allCases where !skipLines && !isTerrain {
             let range = city.manifest.lineGroups[group.rawValue]
             if tiled {
                 // Instance IDs are relative to the group's buffer offset, so `baseInstance` is the run's
@@ -818,6 +929,16 @@ public final class Renderer {
                    let cuts = tiles.heightCutsM {
                     tallIndex = LevelOfDetail.heightCut(atOrBelow: h, cuts: cuts)
                 }
+            }
+            if isTerrain {
+                // One range per terrain line group; no level of detail.
+                for g in 0..<min(terrainGroups.count, e.lines.count) {
+                    let range = e.lines[g]
+                    guard range.count > 0 else { continue }
+                    Renderer.appendRun(&lineRuns[g], first: range.first, count: range.count)
+                    segments += range.count
+                }
+                continue
             }
             for g in lineRuns.indices {
                 let range = e.lines[g]

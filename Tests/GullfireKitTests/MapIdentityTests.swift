@@ -285,4 +285,46 @@ struct MapIdentityTests {
         #expect(entries.count == 1)
         #expect(entries.first?.key == "Chicago")
     }
+
+    // MARK: Display names (TM5d)
+
+    @Test("a display name that differs from the folder keeps the map's saved data, and new saves use the folder key",
+          .enabled(if: available))
+    func displayNameKeepsSavedData() throws {
+        // The helper writes a city (formatVersion 1) package. The keying code is shared with terrain maps, so this
+        // covers a Country map whose manifest name is its display name, "Grand Canyon", in folder "GrandCanyon".
+        let root = try Self.scratch()
+        let suite = "gullfire-test-tm5d-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let maps = root.appendingPathComponent("maps", isDirectory: true)
+        try Self.package("GrandCanyon", in: maps, name: "Grand Canyon")
+        // Saved under the folder name, as the app saves them, before the scan.
+        let plans = root.appendingPathComponent("Plans", isDirectory: true)
+        try PlanStore(root: plans, mapID: "GrandCanyon").save(name: "Rim run", plan: Self.plan("Rim run"), altitudes: [])
+        LabelSwitches(landmarks: true).save(mapName: "GrandCanyon", to: defaults)
+        let spot = StartSpot(east: 120, north: -40, headingDeg: 90)
+        spot.save(mapName: "GrandCanyon", to: defaults)
+
+        let entry = try #require(CityCatalog.scan(roots: [maps]).first)
+        #expect(entry.key == "GrandCanyon" && entry.name == "Grand Canyon" && entry.legacyKey == "Grand Canyon")
+        // Found through the entry's key, as the app passes it.
+        #expect(PlanStore(root: plans, mapID: entry.key, legacyMapID: entry.legacyKey).list().map(\.name) == ["Rim run"])
+        #expect(LabelSwitches.load(mapName: entry.key, legacyName: entry.legacyKey, from: defaults) == LabelSwitches(landmarks: true))
+        #expect(StartSpot.load(mapName: entry.key, from: defaults) == spot)
+
+        // Saving through the entry's key writes under "GrandCanyon", not under "Grand Canyon".
+        try PlanStore(root: plans, mapID: entry.key, legacyMapID: entry.legacyKey)
+            .save(name: "Second", plan: Self.plan("Second"), altitudes: [])
+        #expect(FileManager.default.fileExists(atPath: plans.appendingPathComponent("GrandCanyon/Second.json").path))
+        #expect(!FileManager.default.fileExists(atPath: plans.appendingPathComponent("Grand Canyon").path))
+        let moved = LabelSwitches(streets: true)
+        moved.save(mapName: entry.key, to: defaults)
+        #expect(LabelSwitches.load(mapName: entry.key, from: defaults) == moved)
+        #expect(defaults.data(forKey: LabelSwitches.defaultsKey(mapName: "Grand Canyon")) == nil)
+        let newSpot = StartSpot(east: -30, north: 60, headingDeg: 180)
+        newSpot.save(mapName: entry.key, to: defaults)
+        #expect(StartSpot.load(mapName: entry.key, from: defaults) == newSpot)
+        #expect(defaults.data(forKey: StartSpot.defaultsKey(mapName: "Grand Canyon")) == nil)
+    }
 }

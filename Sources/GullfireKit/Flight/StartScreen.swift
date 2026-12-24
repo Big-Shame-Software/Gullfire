@@ -24,6 +24,8 @@ public struct StartRequest: Equatable, Sendable {
     public var mode: GameMode
     public var activity: StartActivity
     public var settings: StartSettings
+    /// The map's kept start spot (F1b), when one is kept. The heading step's spot is never in a request.
+    public var spot: StartSpot? = nil
 }
 
 /// The right column's settings. Kept between launches by the app (each is a preference).
@@ -136,6 +138,9 @@ public struct StartScreen: Equatable, Sendable {
         public var section: Section
         /// The Fly button's words for this row.
         public var flyTitle: String
+        /// False for a row shown but not flyable yet (greyed on a Country map): the selection skips it, a click does nothing, and
+        /// Return does nothing on it.
+        public var enabled: Bool = true
     }
 
     /// A key, as the view reports it.
@@ -153,13 +158,26 @@ public struct StartScreen: Equatable, Sendable {
         case fly(StartRequest)
         /// Esc with a paused flight behind the screen (S1b): back to it, unchanged.
         case back
+        /// Return in the heading step keeps the spot (F1b): the app saves it for the map.
+        case spotKept(StartSpot)
+        /// X clears the kept spot (F1b): the app removes it for the map.
+        case spotCleared
+        /// T (or a click on Town / Country) chooses the other map family: the app swaps the map list (`setMaps`) and loads the new
+        /// map.
+        case familyChanged(MapFamily)
     }
 
+    /// The map family the list shows: Town (city maps) or Country (terrain maps). Chosen by T or a click; the app keeps it.
+    public private(set) var family: MapFamily = .town
+    /// False while Country maps are parked (D-0115): T does nothing, `setFamily(.country)` changes nothing, and the family stays Town.
+    public let countryEnabled: Bool
     /// The maps' display names, in the screen's order (the map flown last first).
     public private(set) var maps: [String]
     public private(set) var mapIndex: Int
     public private(set) var mode: GameMode
     public private(set) var routeKeys: [String] = []
+    /// The display names of the routes, by key: a Country map's manifest names (TM4). Empty for a Town.
+    public private(set) var routeNames: [String: String] = [:]
     public private(set) var plans: [SavedPlan] = []
     /// The selected row in the left list.
     public private(set) var selection = 0
@@ -171,38 +189,109 @@ public struct StartScreen: Equatable, Sendable {
     public var showsKeys = false
     /// A flight is paused behind the screen (opened with ⌘O in flight, S1b): Esc goes back to it.
     public var flightBehind = false
+    /// The spot kept for the chosen map (F1b), and its altitude for the console line. Set by the app when a map loads
+    /// (`setSpot`), by Return in the heading step, and cleared by X.
+    public private(set) var spot: StartSpot?
+    public private(set) var spotAltitude: Double?
+    /// A spot being turned (the heading step): on while non-nil. Its altitude comes with it.
+    public private(set) var headingStep: StartSpot?
+    public private(set) var headingStepAltitude: Double?
+    /// One line for the console about the spot: a refusal's words, or that a kept spot was dropped. Cleared by the next pick,
+    /// Return, X, or a map change.
+    public var spotNote: String?
+    /// True while the heading step is on.
+    public var inHeadingStep: Bool { headingStep != nil }
 
-    public init(maps: [String], mapIndex: Int = 0, mode: GameMode, settings: StartSettings = StartSettings()) {
+    public init(maps: [String], mapIndex: Int = 0, mode: GameMode, settings: StartSettings = StartSettings(),
+                family: MapFamily = .town, countryEnabled: Bool = true) {
         self.maps = maps
         self.mapIndex = maps.isEmpty ? 0 : min(max(mapIndex, 0), maps.count - 1)
         self.mode = mode
         self.settings = settings
+        self.countryEnabled = countryEnabled
+        self.family = countryEnabled ? family : .town
     }
 
-    /// The chosen map's routes (file keys, in C's order) and saved plans. The selection goes back to the first row.
-    public mutating func load(routeKeys: [String], plans: [SavedPlan]) {
+    /// The chosen map's routes (file keys, in C's order), their display names and saved plans. The selection goes to the first
+    /// flyable row.
+    public mutating func load(routeKeys: [String], plans: [SavedPlan], routeNames: [String: String]) {
         self.routeKeys = routeKeys
+        self.routeNames = routeNames
         self.plans = plans
-        selection = 0
+        selection = firstEnabled
     }
 
-    /// The route's name as people read it: the key with a capital ("scenic" is "Scenic").
-    public static func routeName(_ key: String) -> String {
-        key.prefix(1).uppercased() + key.dropFirst()
+    /// The map's routes and plans with no route names (a Town: its routes are Scenic and River).
+    public mutating func load(routeKeys: [String], plans: [SavedPlan]) {
+        load(routeKeys: routeKeys, plans: plans, routeNames: [:])
     }
 
-    /// The left list for a mode (mockups 02 and 03).
+    /// The first row that can be flown, or 0 when there is none.
+    private var firstEnabled: Int {
+        items.firstIndex { $0.enabled } ?? 0
+    }
+
+    /// The app swaps the map list after a family change: the names of the new family's maps, and the index to show (clamped; 0
+    /// when the list is empty). Like `chooseMap`, the spot, its altitude, any heading step and the note are cleared; the selection
+    /// goes to the first flyable row. `load` follows with the map's routes and plans.
+    public mutating func setMaps(_ names: [String], mapIndex: Int) {
+        maps = names
+        self.mapIndex = names.isEmpty ? 0 : min(max(mapIndex, 0), names.count - 1)
+        spot = nil
+        spotAltitude = nil
+        headingStep = nil
+        headingStepAltitude = nil
+        spotNote = nil
+        selection = firstEnabled
+    }
+
+    /// Chooses the map family (a click). A change returns `.familyChanged`, and the app swaps the map list (`setMaps`); the same
+    /// family returns `.none`.
+    public mutating func setFamily(_ newFamily: MapFamily) -> Outcome {
+        guard countryEnabled || newFamily == .town, newFamily != family else { return .none }
+        family = newFamily
+        return .familyChanged(newFamily)
+    }
+
+    /// The route's name as people read it: its name in `names` (a Country map's manifest name) when there is one, else the key
+    /// with a capital ("scenic" is "Scenic", the Town routes' names).
+    public static func routeName(_ key: String, names: [String: String] = [:]) -> String {
+        names[key] ?? key.prefix(1).uppercased() + key.dropFirst()
+    }
+
+    private static let freeItem = Item(activity: .freePilot, title: "Free pilot", detail: "Fly by hand.", section: .activities,
+                                       flyTitle: "Fly by hand")
+    private static let endlessItem = Item(activity: .endless, title: "Endless spiral", detail: "One made loop after another.",
+                                          section: .activities, flyTitle: "Fly endless")
+    private static let loopItem = Item(activity: .pointAndLoop, title: "Point-and-loop", detail: "Your points, once or as a loop.",
+                                       section: .activities, flyTitle: "Plan a flight")
+
+    private static func planItem(_ plan: SavedPlan) -> Item {
+        let points = plan.points.count == 1 ? "One point" : "\(plan.points.count) points"
+        return Item(activity: .savedPlan(plan), title: plan.name, detail: plan.loop ? "\(points) · loop" : points,
+                    section: .plans, flyTitle: "Fly \(plan.name)")
+    }
+
+    /// The left list for a mode (mockups 02 and 03), for the Town maps.
     /// - Simple: Sample route (Scenic), Free pilot, Endless spiral, Point-and-loop.
     /// - Advanced: the routes, the saved plans, then Free pilot, Endless spiral and Point-and-loop ("includes all four Simple activities").
     /// A map without routes has no route rows and no Point-and-loop (a plan needs a route to go back to, D-0075).
     public static func items(mode: GameMode, routeKeys: [String], plans: [SavedPlan]) -> [Item] {
+        items(mode: mode, routeKeys: routeKeys, plans: plans, family: .town)
+    }
+
+    /// The left list for a mode and a map family. `routeNames` gives a Country map's route names (the manifest's); a Town ignores it.
+    /// A Country map with routes lists them, like a Town, with Endless spiral enabled (see `countryItems`). A Country map with no
+    /// routes keeps its greyed rows, which say the routes and endless come in a later version.
+    public static func items(mode: GameMode, routeKeys: [String], plans: [SavedPlan], family: MapFamily,
+                             routeNames: [String: String] = [:]) -> [Item] {
+        if family == .country {
+            return routeKeys.isEmpty ? greyedCountryItems(mode: mode, plans: plans)
+                : countryItems(mode: mode, routeKeys: routeKeys, plans: plans, routeNames: routeNames)
+        }
         let hasRoutes = !routeKeys.isEmpty
         var out: [Item] = []
-        let free = Item(activity: .freePilot, title: "Free pilot", detail: "Fly by hand.", section: .activities, flyTitle: "Fly by hand")
-        let endless = Item(activity: .endless, title: "Endless spiral", detail: "One made loop after another.",
-                           section: .activities, flyTitle: "Fly endless")
-        let loop = Item(activity: .pointAndLoop, title: "Point-and-loop", detail: "Your points, once or as a loop.",
-                        section: .activities, flyTitle: "Plan a flight")
+        let free = freeItem, endless = endlessItem, loop = loopItem
         switch mode {
         case .simple:
             if routeKeys.contains("scenic") {
@@ -216,18 +305,49 @@ public struct StartScreen: Equatable, Sendable {
                 Item(activity: .route(key: key), title: routeName(key), detail: "Packaged route", section: .routes,
                      flyTitle: "Fly \(routeName(key))")
             }
-            out += plans.map { plan in
-                let points = plan.points.count == 1 ? "One point" : "\(plan.points.count) points"
-                return Item(activity: .savedPlan(plan), title: plan.name, detail: plan.loop ? "\(points) · loop" : points,
-                            section: .plans, flyTitle: "Fly \(plan.name)")
-            }
+            out += plans.map(planItem)
             out += [free, endless]
             if hasRoutes { out.append(loop) }
         }
         return out
     }
 
-    public var items: [Item] { Self.items(mode: mode, routeKeys: routeKeys, plans: plans) }
+    /// The Country map's rows with routes (TM4): the same order as a Town's, with the valley routes named by the manifest.
+    /// - Simple: Sample route (the first valley route), Free pilot, Endless spiral, Point-and-loop.
+    /// - Advanced: the valley routes, the saved plans, then Free pilot, Endless spiral and Point-and-loop.
+    private static func countryItems(mode: GameMode, routeKeys: [String], plans: [SavedPlan],
+                                     routeNames: [String: String]) -> [Item] {
+        let free = freeItem, endless = endlessItem, loop = loopItem
+        func routeItem(_ key: String, section: Section) -> Item {
+            let name = routeName(key, names: routeNames)
+            return Item(activity: .route(key: key), title: name, detail: "Packaged route", section: section, flyTitle: "Fly \(name)")
+        }
+        switch mode {
+        case .simple:
+            let key = routeKeys[0], name = routeName(key, names: routeNames)
+            let sample = Item(activity: .route(key: key), title: "Sample route", detail: "Follow the map's \(name).",
+                              section: .activities, flyTitle: "Fly \(name)")
+            return [sample, free, endless, loop]
+        case .advanced:
+            return routeKeys.map { routeItem($0, section: .routes) } + plans.map(planItem) + [free, endless, loop]
+        }
+    }
+
+    /// The Country map's rows with no routes: the greyed rows say why they are not flyable (TM3's rows, unchanged).
+    private static func greyedCountryItems(mode: GameMode, plans: [SavedPlan]) -> [Item] {
+        let later = "ROUTES AND ENDLESS COME IN A LATER VERSION"
+        func greyed(_ title: String, _ activity: StartActivity) -> Item {
+            Item(activity: activity, title: title, detail: later, section: .activities, flyTitle: "Not yet", enabled: false)
+        }
+        switch mode {
+        case .simple:
+            return [freeItem, loopItem, greyed("Sample route", .route(key: "scenic")), greyed("Endless spiral", .endless)]
+        case .advanced:
+            return plans.map(planItem) + [freeItem, loopItem, greyed("Packaged routes", .route(key: "")), greyed("Endless spiral", .endless)]
+        }
+    }
+
+    public var items: [Item] { Self.items(mode: mode, routeKeys: routeKeys, plans: plans, family: family, routeNames: routeNames) }
 
     /// The selected row, or nil when the list is empty.
     public var selected: Item? {
@@ -238,30 +358,88 @@ public struct StartScreen: Equatable, Sendable {
     /// The Fly button's words.
     public var flyTitle: String { selected?.flyTitle ?? "Fly" }
 
-    /// What Fly starts now, or nil with no map or no row.
+    /// What Fly starts now, or nil with no map, no row, or a greyed row.
     public var request: StartRequest? {
-        guard !maps.isEmpty, let item = selected else { return nil }
-        return StartRequest(mapIndex: mapIndex, mode: mode, activity: item.activity, settings: settings)
+        guard !maps.isEmpty, let item = selected, item.enabled else { return nil }
+        return StartRequest(mapIndex: mapIndex, mode: mode, activity: item.activity, settings: settings, spot: spot)
     }
 
-    /// Chooses the mode. The same activity stays selected when the new mode has it (Simple's Sample route is Advanced's Scenic);
-    /// otherwise the first row.
+    /// The kept spot has been checked against the map and is still good: its altitude for the console line. A heading step in
+    /// progress is left alone.
+    public mutating func keptSpotChecked(altitude: Double) {
+        if spot != nil { spotAltitude = altitude }
+    }
+
+    /// The map refuses the kept spot now (a rebuilt map, say): it is dropped, and `note` says so. A heading step in progress is
+    /// left alone.
+    public mutating func dropKeptSpot(note: String) {
+        spot = nil
+        spotAltitude = nil
+        spotNote = note
+    }
+
+    /// The app sets the kept spot of the map it loaded (nil for none); ends any heading step.
+    public mutating func setSpot(_ spot: StartSpot?, altitude: Double?) {
+        self.spot = spot
+        spotAltitude = altitude
+        headingStep = nil
+        headingStepAltitude = nil
+    }
+
+    /// A click on the map preview at (east, north): checked with `FlightStart.check` facing the centre (`StartSpot.facingCentre`).
+    /// Accepted: the heading step begins with it (`headingStep`, its altitude), `spotNote` nil; returns nil. Refused: nothing
+    /// changes except `spotNote` = the refusal's `reason`; returns the refusal. Ignored (returns nil, nothing changes) when
+    /// there are no maps.
+    public mutating func pick(east: Double, north: Double, obstacles: ObstacleSource, extent: Manifest.Extent,
+                              tuning: FlightTuning = FlightTuning()) -> FlightStart.Refusal? {
+        guard !maps.isEmpty else { return nil }
+        let candidate = StartSpot.facingCentre(east: east, north: north, extent: extent)
+        switch candidate.check(obstacles: obstacles, extent: extent, tuning: tuning) {
+        case .success(let start):
+            headingStep = candidate
+            headingStepAltitude = start.altitude
+            spotNote = nil
+            return nil
+        case .failure(let refusal):
+            spotNote = refusal.reason
+            return refusal
+        }
+    }
+
+    /// Chooses the mode. The same activity stays selected when the new mode has it and it is flyable (Simple's Sample route is
+    /// Advanced's Scenic); otherwise the first flyable row.
     public mutating func setMode(_ newMode: GameMode) {
         guard newMode != mode else { return }
         let keep = selected?.activity
         mode = newMode
-        selection = keep.flatMap { activity in items.firstIndex { $0.activity == activity } } ?? 0
+        selection = keep.flatMap { activity in items.firstIndex { $0.activity == activity && $0.enabled } } ?? firstEnabled
     }
 
-    /// Selects a row of the left list (a click), clamped to the list.
+    /// Selects a row of the left list (a click), clamped to the list. A greyed row moves on to the nearest flyable row in the
+    /// direction of the click; with none that way, the selection stays.
     public mutating func select(_ index: Int) {
         let count = items.count
-        selection = count == 0 ? 0 : min(max(index, 0), count - 1)
+        let target = count == 0 ? 0 : min(max(index, 0), count - 1)
+        moveSelection(to: target, direction: target < selection ? -1 : 1)
     }
 
-    /// Selects the row for an activity (the one the paused flight is flying), when the list has it; otherwise leaves the selection.
+    /// Moves the selection to `target`, or past it in `direction` (±1) to the first flyable row. With none that way, it stays.
+    private mutating func moveSelection(to target: Int, direction: Int) {
+        let list = items
+        var i = target
+        while list.indices.contains(i) {
+            if list[i].enabled {
+                selection = i
+                return
+            }
+            i += direction
+        }
+    }
+
+    /// Selects the row for an activity (the one the paused flight is flying), when the list has it and it is flyable; otherwise
+    /// leaves the selection.
     public mutating func select(activity: StartActivity) {
-        if let i = items.firstIndex(where: { $0.activity == activity }) { selection = i }
+        if let i = items.firstIndex(where: { $0.activity == activity && $0.enabled }) { selection = i }
     }
 
     /// Selects a settings row (a click).
@@ -273,14 +451,47 @@ public struct StartScreen: Equatable, Sendable {
     public mutating func chooseMap(_ index: Int) -> Outcome {
         guard maps.indices.contains(index), index != mapIndex else { return .none }
         mapIndex = index
+        spot = nil
+        spotAltitude = nil
+        headingStep = nil
+        headingStepAltitude = nil
+        spotNote = nil
         return .mapChanged(index)
     }
 
     /// The keyboard flow (the mockup's foot line): ↑↓ select in the focused column; ←→ switch the mode in the list, change the
     /// value in the settings, and step the map in the MAP field; Tab and Shift-Tab move between the three; S and A choose Simple
-    /// and Advanced; Return flies; ⌘O goes to the MAP field; K shows or hides the keys; Esc closes the keys, then goes back to a
-    /// paused flight behind the screen.
+    /// and Advanced; T chooses Town or Country maps; Return flies; ⌘O goes to the MAP field; K shows or hides the keys; Esc closes the keys, then goes back to a
+    /// paused flight behind the screen. While the heading step (F1b) is on, ← → turn the spot, Return keeps it, and Esc cancels
+    /// the pick; every other key does nothing. Outside the step, X clears the kept spot when there is one.
     public mutating func handle(_ key: Key) -> Outcome {
+        if let step = headingStep {
+            switch key {
+            case .left:
+                headingStep = step.turned(by: -1)
+            case .right:
+                headingStep = step.turned(by: 1)
+            case .returnKey:
+                spot = step
+                spotAltitude = headingStepAltitude
+                headingStep = nil
+                headingStepAltitude = nil
+                spotNote = nil
+                return .spotKept(step)
+            case .escape:
+                headingStep = nil
+                headingStepAltitude = nil
+            default:
+                break
+            }
+            return .none
+        }
+        if spot != nil, case .character(let c) = key, c.lowercased() == "x" {
+            spot = nil
+            spotAltitude = nil
+            spotNote = nil
+            return .spotCleared
+        }
         switch key {
         case .returnKey:
             return request.map { .fly($0) } ?? .none
@@ -302,6 +513,7 @@ public struct StartScreen: Equatable, Sendable {
             case "s": setMode(.simple)
             case "a": setMode(.advanced)
             case "k": showsKeys.toggle()
+            case "t": return countryEnabled ? setFamily(family == .town ? .country : .town) : .none
             default: break
             }
             return .none
@@ -311,7 +523,7 @@ public struct StartScreen: Equatable, Sendable {
             case .map:
                 return maps.isEmpty ? .none : chooseMap(min(max(mapIndex + step, 0), maps.count - 1))
             case .list:
-                select(selection + step)
+                moveSelection(to: selection + step, direction: step)
             case .settings:
                 let rows = StartSettings.Row.allCases
                 settingRow = rows[min(max(settingRow.rawValue + step, 0), rows.count - 1)]

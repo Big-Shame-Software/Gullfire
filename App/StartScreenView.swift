@@ -24,6 +24,11 @@ enum Console {
     static let size = CGSize(width: 1600, height: 1000)
 }
 
+/// Country is chosen with no Country maps yet: the MAP field, the middle column and the spot line say so.
+private extension StartScreen {
+    var showsNoCountryMaps: Bool { maps.isEmpty && family == .country }
+}
+
 /// The start screen (S1a): shown at launch and from Flight ▸ Start Screen… (⌘O). The state and the keys are `StartScreen`
 /// (GullfireKit); this view draws them and forwards keys and clicks to the model.
 struct StartScreenView: View {
@@ -63,12 +68,22 @@ struct StartScreenView: View {
         guard keyMonitor == nil else { return }
         let holder = host
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.modifierFlags.contains(.command) { return event }
-            guard let key = Self.key(for: event) else { return event }
-            let window = event.window
             let handled = MainActor.assumeIsolated { () -> Bool in
+                let window = event.window
                 guard model.startScreen != nil, let window, window === holder.window,
                       window.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
+                // The LANDMARKS list (P1b) takes every key while it is open.
+                // The MAP menu, opened by a click while the list is open, takes the keys back: the list closes.
+                if model.startLandmarks != nil, model.startMapMenuOpen { model.startLandmarks = nil }
+                if model.startLandmarks != nil { return Self.landmarksKeyDown(event, model: model) }
+                if event.modifierFlags.contains(.command) { return false }
+                // L opens the list, unless the heading step is on (then L is not a start-screen key, as before).
+                if Self.isLandmarksKey(event) {
+                    guard let screen = model.startScreen, !screen.inHeadingStep else { return false }
+                    model.openStartLandmarks()
+                    return true
+                }
+                guard let key = Self.key(for: event) else { return false }
                 if model.startMapMenuOpen, key == .escape { model.startMapMenuOpen = false; return true }
                 model.startMapMenuOpen = false
                 model.startKey(key)
@@ -76,6 +91,47 @@ struct StartScreenView: View {
             }
             return handled ? nil : event
         }
+    }
+
+    /// L with no modifiers.
+    @MainActor
+    private static func isLandmarksKey(_ event: NSEvent) -> Bool {
+        event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            && event.charactersIgnoringModifiers?.lowercased() == "l"
+    }
+
+    /// A key-down while the LANDMARKS list is open: the list gets it, and it is consumed (true), except ⌘ keys other than ⌘V,
+    /// which go on to the menus (false). ⌘V pastes into a typed line only; the line breaks and tabs become spaces.
+    @MainActor
+    private static func landmarksKeyDown(_ event: NSEvent, model: AppModel) -> Bool {
+        let flags = event.modifierFlags
+        let isPaste = flags.contains(.command) && event.charactersIgnoringModifiers?.lowercased() == "v"
+        if flags.contains(.command) && !isPaste { return false }
+        if isPaste {
+            if model.startLandmarks?.isTyping == true, let pasted = NSPasteboard.general.string(forType: .string) {
+                let flat = String(String.UnicodeScalarView(pasted.unicodeScalars.map { (u: Unicode.Scalar) -> Unicode.Scalar in
+                    u == "\n" || u == "\r" || u == "\t" ? " " : u
+                }))
+                model.startLandmarksKey(.text(flat))
+            }
+            return true
+        }
+        switch event.keyCode {
+        case 53: model.startLandmarksKey(.escape)
+        case 36, 76: model.startLandmarksKey(.returnKey)
+        case 51: model.startLandmarksKey(.deleteBackward)
+        case 126: model.startLandmarksKey(.up)
+        case 125: model.startLandmarksKey(.down)
+        default:
+            // Printable text only (as `FlightInput.typedText`): arrows, Tab and the function keys give nothing.
+            // ⌃ gives no text; ⌥ may compose a character (é, ü), which the filter below keeps.
+            if flags.contains(.control) { return true }
+            let text = (event.characters ?? "").filter { ch in
+                ch.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7F && !(0xF700...0xF8FF).contains($0.value) }
+            }
+            if !text.isEmpty { model.startLandmarksKey(.text(text)) }
+        }
+        return true
     }
 
     private func removeKeys() {
@@ -94,7 +150,7 @@ struct StartScreenView: View {
         case 36, 76: return .returnKey
         case 53: return .escape
         default:
-            guard let c = event.charactersIgnoringModifiers?.lowercased().first, "sak".contains(c) else { return nil }
+            guard let c = event.charactersIgnoringModifiers?.lowercased().first, "sakxt".contains(c) else { return nil }
             return .character(c)
         }
     }
@@ -152,13 +208,22 @@ struct StartConsole: View {
             // Foot: the keys.
             Rectangle().fill(Console.border).frame(width: 1492, height: 1).position(x: 800, y: 928)
             HStack(spacing: 28) {
-                FootKey(key: "↵", label: screen.flyTitle)
-                FootKey(key: "↑ ↓", label: "Select")
-                FootKey(key: "← →", label: "Mode")
-                FootKey(key: "Tab", label: "Next column")
-                FootKey(key: "K", label: screen.showsKeys ? "Hide keys" : "Keys")
-                FootKey(key: "⌘O", label: "Choose map")
-                if screen.flightBehind { FootKey(key: "Esc", label: "Back to flight") }
+                if screen.inHeadingStep {
+                    // The heading step (F1b): only its own keys work, and the foot says which.
+                    FootKey(key: "← →", label: "Turn 15°")
+                    FootKey(key: "↵", label: "Keep heading")
+                    FootKey(key: "Esc", label: "Cancel spot")
+                } else {
+                    FootKey(key: "↵", label: screen.flyTitle)
+                    FootKey(key: "↑ ↓", label: "Select")
+                    FootKey(key: "← →", label: "Mode")
+                    FootKey(key: "Tab", label: "Next column")
+                    if AppModel.countryMapsEnabled { FootKey(key: "T", label: "Town / Country") }
+                    FootKey(key: "K", label: screen.showsKeys ? "Hide keys" : "Keys")
+                    FootKey(key: "⌘O", label: "Choose map")
+                    if screen.spot != nil { FootKey(key: "X", label: "Clear start") }
+                    if screen.flightBehind { FootKey(key: "Esc", label: "Back to flight") }
+                }
             }
             .frame(width: 1492, alignment: .leading)
             .position(x: 800, y: 963)
@@ -221,6 +286,11 @@ struct StartLeftColumn: View {
     let model: AppModel
     let screen: StartScreen
 
+    private var mapLabel: String {
+        if screen.showsNoCountryMaps { return "NO COUNTRY MAPS" }
+        return screen.maps.indices.contains(screen.mapIndex) ? screen.maps[screen.mapIndex] : "No map"
+    }
+
     private var sizeLine: String {
         guard model.startMaps.indices.contains(screen.mapIndex) else { return "" }
         return StartScreen.sizeLine(model.startMaps[screen.mapIndex], catalog: model.catalog, displayName: model.displayName)
@@ -231,11 +301,11 @@ struct StartLeftColumn: View {
             VStack(alignment: .leading, spacing: 0) {
                 ConsoleHeading(text: "MAP")
                 Button {
-                    model.startMapMenuOpen.toggle()
+                    if !screen.maps.isEmpty { model.startMapMenuOpen.toggle() }
                     model.startScreen?.focus = .map
                 } label: {
                     HStack {
-                        Text(screen.maps.indices.contains(screen.mapIndex) ? screen.maps[screen.mapIndex] : "No map")
+                        Text(mapLabel)
                             .font(Console.font(15)).foregroundStyle(Console.text).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Text("▾").font(Console.font(13)).foregroundStyle(Console.text)
@@ -248,7 +318,7 @@ struct StartLeftColumn: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 14)
-                .accessibilityLabel("Map, \(screen.maps.indices.contains(screen.mapIndex) ? screen.maps[screen.mapIndex] : "none")")
+                .accessibilityLabel("Map, \(mapLabel)")
                 Text(sizeLine).font(Console.font(12)).foregroundStyle(Console.dim).lineLimit(2)
                     .padding(.top, 8)
 
@@ -258,6 +328,16 @@ struct StartLeftColumn: View {
                     modeButton(.advanced)
                 }
                 .padding(.top, 14)
+
+                // The Town / Country choice is parked with Country maps (D-0115): no buttons, no heading.
+                if AppModel.countryMapsEnabled {
+                    ConsoleHeading(text: "MAPS").padding(.top, 22)
+                    HStack(spacing: 8) {
+                        familyButton(.town)
+                        familyButton(.country)
+                    }
+                    .padding(.top, 14)
+                }
 
                 StartList(model: model, screen: screen)
                     .padding(.top, 22)
@@ -275,6 +355,22 @@ struct StartLeftColumn: View {
                 .disabled(screen.request == nil)
             }
         }
+    }
+
+    private func familyButton(_ family: MapFamily) -> some View {
+        let on = screen.family == family
+        let title = family == .town ? "Town" : "Country"
+        return Button {
+            model.chooseStartFamily(family)
+        } label: {
+            Text(title).font(Console.font(15)).foregroundStyle(on ? Console.background : Console.text)
+                .frame(width: 132, height: 40)
+                .background(on ? Console.ink : Color.clear)
+                .overlay(Rectangle().stroke(on ? Console.ink : Console.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) maps")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func modeButton(_ mode: GameMode) -> some View {
@@ -316,7 +412,7 @@ struct StartList: View {
                         .padding(.top, index == range.lowerBound ? 0 : 16)
                         .padding(.bottom, 6)
                 }
-                row(item, index: index, selected: index == screen.selection)
+                row(item, index: index, selected: index == screen.selection && item.enabled)
             }
             if range.upperBound < items.count {
                 Text("↓ \(items.count - range.upperBound) more").font(Console.font(12)).foregroundStyle(Console.dim).padding(.top, 6)
@@ -324,11 +420,13 @@ struct StartList: View {
         }
     }
 
+    /// One row. A greyed row (`enabled` false) is drawn dim, has no selection, and does nothing when clicked.
     private func row(_ item: StartScreen.Item, index: Int, selected: Bool) -> some View {
         HStack(spacing: 0) {
             Rectangle().fill(selected ? Console.ink : Color.clear).frame(width: 4)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(Console.font(17, bold: selected)).foregroundStyle(selected ? Console.ink : Console.title)
+                Text(item.title).font(Console.font(17, bold: selected))
+                    .foregroundStyle(selected ? Console.ink : (item.enabled ? Console.title : Console.dim))
                     .lineLimit(1)
                 Text(item.detail).font(Console.font(13)).foregroundStyle(Console.dim).lineLimit(1)
             }
@@ -341,17 +439,19 @@ struct StartList: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Console.border.opacity(0.6)).frame(height: 1) }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
+            guard item.enabled else { return }
             model.startScreen?.select(index)
             model.startScreen?.focus = .list
             model.startKey(.returnKey)
         }
         .onTapGesture {
+            guard item.enabled else { return }
             model.startScreen?.select(index)
             model.startScreen?.focus = .list
             model.startSelectionChanged()
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(!item.enabled ? [] : selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -423,11 +523,38 @@ struct StartMiddleColumn: View {
         return "\(map) / \(item.title)"
     }
 
+    /// The line under the map: the heading step's help, a kept spot's heading and height, or how to choose one; a note (a
+    /// refused click, a dropped spot) comes first.
+    private var spotLine: String {
+        if screen.showsNoCountryMaps { return "" }
+        if let step = screen.headingStep {
+            let height = screen.headingStepAltitude.map { " · \(Int($0.rounded())) M UP" } ?? ""
+            return StartSpot.stepHelp + " · NOW \(String(format: "%03d", step.headingDeg))°" + height
+        }
+        let note = screen.spotNote.map { "\($0) · " } ?? ""
+        if let spot = screen.spot {
+            let line = screen.spotAltitude.map { StartSpot.line(heading: spot.headingDeg, altitudeM: $0) }
+                ?? "START: HEADING \(String(format: "%03d", spot.headingDeg))°"
+            // What Fly does from it: a route with Pilot set to Manual is hand flying from the spot, with no leg to the route (D-0090).
+            let how: String
+            switch screen.selected?.activity {
+            case .route(let key)?: how = screen.settings.pilot == .manual ? "BY HAND FROM HERE" : "THEN TO \(StartScreen.routeName(key, names: screen.routeNames).uppercased())"
+            case .savedPlan?: how = "THEN TO THE PLAN"
+            case .endless?: how = "THEN TO AN ENDLESS LOOP"
+            case .freePilot?: how = "BY HAND FROM HERE"
+            case .pointAndLoop?: how = "PAUSED HERE FOR YOUR POINTS"
+            case nil: how = ""
+            }
+            return note + line + (how.isEmpty ? "" : " · \(how)") + " · X CLEARS IT"
+        }
+        return note + "CLICK THE MAP TO CHOOSE WHERE EVERY FLIGHT STARTS"
+    }
+
     private var tag: String {
         if screen.showsKeys { return "\(screen.mode.title.uppercased()) KEYS" }
         if screen.flightBehind { return "FLIGHT PAUSED · ESC TO RETURN" }
         switch screen.selected?.activity {
-        case .route(let key)?: return "\(StartScreen.routeName(key).uppercased()) PREVIEW"
+        case .route(let key)?: return "\(StartScreen.routeName(key, names: screen.routeNames).uppercased()) PREVIEW"
         case .savedPlan?: return "PLAN PREVIEW"
         default: return "MAP PREVIEW"
         }
@@ -448,15 +575,93 @@ struct StartMiddleColumn: View {
             Group {
                 if screen.showsKeys {
                     StartKeysView(mode: screen.mode, glider: model.hasGlider)
+                } else if screen.showsNoCountryMaps {
+                    // No Country maps yet (TM3): the preview's place says so, with what would make one.
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("NO COUNTRY MAPS YET.").font(Console.font(15)).foregroundStyle(Console.text)
+                        Text("BUILD ONE WITH THE TERRAIN CONVERTER: SEE THE README, \"COUNTRY MAPS\".")
+                            .font(Console.font(14)).foregroundStyle(Console.dim)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Console.panel)
                 } else {
-                    StartPreviewCanvas(preview: model.startPreview, overlay: model.startOverlay)
+                    // The own landmarks show when the Landmarks switch is on, and always while the LANDMARKS list is open (P1b).
+                    let listOpen = model.startLandmarks != nil
+                    StartPreviewCanvas(preview: model.startPreview, overlay: model.startOverlay,
+                                       spot: screen.headingStep ?? screen.spot, stepping: screen.inHeadingStep,
+                                       onPick: { east, north in model.startMapClick(east: east, north: north) },
+                                       ownLandmarks: listOpen || screen.settings.labels.landmarks ? model.startOwnLandmarks : [],
+                                       selectedOwnID: model.startLandmarks?.selectedLandmark?.id,
+                                       pendingPoint: model.startLandmarks?.pendingPoint)
                 }
             }
-            .frame(height: 606)
+            .frame(height: model.startLandmarks == nil ? Self.mapHeight : Self.mapHeightWithList)
             .overlay(Rectangle().stroke(Console.border, lineWidth: 1))
-            // The space under the map is P1's (Add landmark); empty in S1a.
+            if let list = model.startLandmarks {
+                // The LANDMARKS list (P1b), under the map in place of the spot line.
+                landmarksPanel(list).frame(height: Self.panelHeight, alignment: .top)
+            } else {
+                // Under the map: the start spot (F1b). In the heading step, its help line, the whole time the step is on.
+                Text(spotLine).font(Console.font(13, bold: screen.inHeadingStep)).foregroundStyle(screen.inHeadingStep ? Console.title : Console.dim)
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                    .accessibilityLabel(spotLine)
+            }
             Spacer(minLength: 0)
         }
+    }
+
+    /// The map's height, and with the LANDMARKS list open (the panel takes the rest of the column).
+    static let mapHeight: CGFloat = 606
+    static let mapHeightWithList: CGFloat = 356
+    static let panelHeight: CGFloat = 300
+    /// The names shown at once in the LANDMARKS list.
+    static let listRows = 6
+
+    /// The LANDMARKS panel: its header, the names around the selection, the line being typed, the preview, the question, the
+    /// note, and how the step works.
+    private func landmarksPanel(_ list: OwnLandmarkList) -> some View {
+        let selected = list.selected ?? 0
+        let first = max(0, min(selected - Self.listRows / 2, list.items.count - Self.listRows))
+        let range = first..<min(list.items.count, first + Self.listRows)
+        return VStack(alignment: .leading, spacing: 3) {
+            ConsoleHeading(text: OwnLandmarkList.header)
+            if list.items.isEmpty {
+                Text("NO LANDMARKS YET").font(Console.font(14)).foregroundStyle(Console.dim)
+                    .accessibilityLabel("No landmarks yet")
+            }
+            ForEach(Array(range), id: \.self) { index in
+                let item = list.items[index]
+                let isSelected = index == list.selected
+                Text((isSelected ? "> " : "  ") + item.name)
+                    .font(Console.font(14, bold: isSelected))
+                    .foregroundStyle(isSelected ? Console.title : Console.text)
+                    .lineLimit(1)
+                    .accessibilityLabel(isSelected ? "\(item.name), selected" : item.name)
+            }
+            if let line = list.entryLine {
+                Text(line).font(Console.font(14)).foregroundStyle(Console.title).lineLimit(1)
+                    .accessibilityLabel(line)
+            }
+            if let line = list.previewLine {
+                Text(line).font(Console.font(13)).foregroundStyle(Console.text).lineLimit(1)
+                    .accessibilityLabel(line)
+            }
+            if let line = list.confirmLine {
+                Text(line).font(Console.font(14, bold: true)).foregroundStyle(Console.title).lineLimit(1)
+                    .accessibilityLabel(line)
+            }
+            if let note = list.note {
+                Text(note).font(Console.font(13)).foregroundStyle(Console.title).lineLimit(1)
+                    .accessibilityLabel(note)
+            }
+            ForEach(list.helpLines, id: \.self) { line in
+                Text(line).font(Console.font(13, bold: true)).foregroundStyle(Console.title).lineLimit(1)
+                    .accessibilityLabel(line)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 4)
     }
 }
 
@@ -464,6 +669,20 @@ struct StartMiddleColumn: View {
 struct StartPreviewCanvas: View {
     let preview: StartPreview?
     let overlay: StartPreview.Overlay
+    /// The start spot to draw (F1b): the kept one, or the one being turned in the heading step (`stepping`, drawn dashed).
+    var spot: StartSpot? = nil
+    var stepping = false
+    /// A click on the map, in package metres (east, north). Nil: clicks do nothing.
+    var onPick: ((Double, Double) -> Void)? = nil
+    /// The map's own landmarks to draw (P1b): empty when they are not shown.
+    var ownLandmarks: [OwnLandmark] = []
+    /// The selected own landmark while the LANDMARKS list is open: drawn in the title colour.
+    var selectedOwnID: UUID? = nil
+    /// The point a click has placed, waiting for its name (P1b): a ring in the title colour, with no name.
+    var pendingPoint: (east: Double, north: Double)? = nil
+
+    /// The rectangle the map is fitted into, inside the canvas.
+    static func mapRect(_ size: CGSize) -> CGRect { CGRect(origin: .zero, size: size).insetBy(dx: 16, dy: 16) }
 
     private var accessibilityText: String {
         switch overlay {
@@ -471,6 +690,31 @@ struct StartPreviewCanvas: View {
         case .route: "Map preview with the route drawn on it"
         case .plan(let points, let loop): "Map preview with the plan's \(points.count) points\(loop ? ", as a loop" : "")"
         }
+    }
+
+    /// The start spot: a square (no other mark on the map is square) with a cross in it, and an arrow along the heading; dashed
+    /// while the heading is being turned. Told apart by shape and line, not colour.
+    static func drawSpot(_ spot: StartSpot, stepping: Bool, at c: CGPoint, in context: GraphicsContext) {
+        let dash: [CGFloat] = stepping ? [4, 3] : []
+        let box = CGRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)
+        context.fill(Path(box), with: .color(Console.background))
+        context.stroke(Path(box), with: .color(Console.title), style: StrokeStyle(lineWidth: 2, dash: dash))
+        var cross = Path()
+        cross.move(to: CGPoint(x: c.x - 4, y: c.y)); cross.addLine(to: CGPoint(x: c.x + 4, y: c.y))
+        cross.move(to: CGPoint(x: c.x, y: c.y - 4)); cross.addLine(to: CGPoint(x: c.x, y: c.y + 4))
+        context.stroke(cross, with: .color(Console.title), lineWidth: 1.5)
+        // The arrow: screen y grows downward, and north is up.
+        let h = spot.heading
+        let d = CGVector(dx: sin(h), dy: -cos(h))
+        let from = CGPoint(x: c.x + d.dx * 12, y: c.y + d.dy * 12)
+        let tip = CGPoint(x: c.x + d.dx * 46, y: c.y + d.dy * 46)
+        var arrow = Path()
+        arrow.move(to: from); arrow.addLine(to: tip)
+        let back = CGVector(dx: -d.dx * 11, dy: -d.dy * 11), side = CGVector(dx: -d.dy * 6, dy: d.dx * 6)
+        arrow.move(to: CGPoint(x: tip.x + back.dx + side.dx, y: tip.y + back.dy + side.dy)); arrow.addLine(to: tip)
+        arrow.addLine(to: CGPoint(x: tip.x + back.dx - side.dx, y: tip.y + back.dy - side.dy))
+        context.stroke(arrow, with: .color(Console.background), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        context.stroke(arrow, with: .color(Console.title), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: dash))
     }
 
     var body: some View {
@@ -489,7 +733,7 @@ struct StartPreviewCanvas: View {
                              at: CGPoint(x: size.width / 2, y: size.height / 2))
                 return
             }
-            let projection = CornerMapProjection(box: preview.box, in: CGRect(origin: .zero, size: size).insetBy(dx: 16, dy: 16))
+            let projection = CornerMapProjection(box: preview.box, in: Self.mapRect(size))
             func p(_ e: Double, _ n: Double) -> CGPoint { projection.point(east: e, north: n) }
             func stroke(_ segments: [SIMD4<Float>], colour: Color, width: CGFloat, dash: [CGFloat] = []) {
                 var path = Path()
@@ -500,6 +744,20 @@ struct StartPreviewCanvas: View {
                 context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: width, lineCap: .round, dash: dash))
             }
             stroke(preview.water, colour: Console.map.opacity(0.55), width: 1, dash: [1.5, 3])
+            // A Country map (terrain): contour lines dim and thin, index lines brighter and heavier, dim dots; one hue.
+            if let terrain = preview.terrain {
+                stroke(terrain.contour, colour: Console.map.opacity(Double(TerrainStyle.mapContourLightness)), width: 0.6)
+                stroke(terrain.index, colour: Console.map.opacity(Double(TerrainStyle.mapIndexLightness)), width: 1.2)
+                var small = Path(), medium = Path(), large = Path()
+                for d in terrain.dots {
+                    let c = p(Double(d.x), Double(d.y))
+                    if d.z < TerrainStyle.dotSmallBelow { small.addEllipse(in: CGRect(x: c.x - 0.75, y: c.y - 0.75, width: 1.5, height: 1.5)) }
+                    else if d.z < TerrainStyle.dotMediumBelow { medium.addEllipse(in: CGRect(x: c.x - 1, y: c.y - 1, width: 2, height: 2)) }
+                    else { large.addEllipse(in: CGRect(x: c.x - 1.4, y: c.y - 1.4, width: 2.8, height: 2.8)) }
+                }
+                let dot = Console.map.opacity(Double(TerrainStyle.mapDotLightness))
+                context.fill(small, with: .color(dot)); context.fill(medium, with: .color(dot)); context.fill(large, with: .color(dot))
+            }
             let widths: [CGFloat] = [1.6, 1.0, 0.6]
             let alphas: [Double] = [0.85, 0.55, 0.3]
             for (tier, segments) in preview.roads.enumerated().reversed() {
@@ -555,11 +813,46 @@ struct StartPreviewCanvas: View {
                 context.draw(Text(name).font(Console.font(11)).foregroundStyle(Console.ink),
                              at: CGPoint(x: c.x + 9, y: c.y - 8), anchor: .leading)
             }
+            // The map's own landmarks (P1b), as the built-in ones; the selected one is in the title colour and is never left out.
+            for landmark in ownLandmarks {
+                let c = p(landmark.east, landmark.north)
+                let name = landmark.name.uppercased()
+                let isSelected = landmark.id == selectedOwnID
+                let box = CGRect(x: c.x - 6, y: c.y - 16, width: 18 + CGFloat(name.count) * 6.7, height: 22)
+                guard isSelected || !placed.contains(where: { $0.insetBy(dx: -4, dy: -3).intersects(box) }) else { continue }
+                placed.append(box)
+                let colour = isSelected ? Console.title : Console.ink
+                context.stroke(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(colour),
+                               lineWidth: 1.5)
+                context.draw(Text(name).font(Console.font(11, bold: isSelected)).foregroundStyle(colour),
+                             at: CGPoint(x: c.x + 9, y: c.y - 8), anchor: .leading)
+            }
+            if let pendingPoint {
+                let c = p(pendingPoint.east, pendingPoint.north)
+                context.stroke(Path(ellipseIn: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14)), with: .color(Console.title),
+                               lineWidth: 2)
+            }
+            // The start spot, over everything else on the map (F1b).
+            if let spot { Self.drawSpot(spot, stepping: stepping, at: p(spot.east, spot.north), in: context) }
             // North.
             context.draw(Text("N").font(Console.font(12)).foregroundStyle(Console.dim), at: CGPoint(x: size.width - 28, y: 24))
             context.draw(Text("↑").font(Console.font(16)).foregroundStyle(Console.dim), at: CGPoint(x: size.width - 28, y: 46))
         }
         .clipped()
+        .overlay {
+            // A click on the map is a start spot (F1b): the point back through the same projection the map is drawn with.
+            GeometryReader { geo in
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture(coordinateSpace: .local) { location in
+                        guard let preview, let onPick else { return }
+                        let projection = CornerMapProjection(box: preview.box, in: Self.mapRect(geo.size))
+                        let k = projection.pixelsPerMetre
+                        guard k > 0 else { return }   // a click beside the map is refused by the check: "OFF THE MAP"
+                        onPick(preview.box.minEast + (location.x - projection.fitted.minX) / k,
+                               preview.box.maxNorth - (location.y - projection.fitted.minY) / k)
+                    }
+            }
+        }
         .accessibilityLabel(accessibilityText)
     }
 }
@@ -577,12 +870,19 @@ struct StartKeysView: View {
                     ForEach(column, id: \.title) { group in
                         ConsoleHeading(text: group.title).padding(.top, 10)
                         ForEach(group.entries, id: \.key) { entry in
-                            HStack(spacing: 12) {
-                                Text(entry.key).font(Console.font(13, bold: true)).foregroundStyle(Console.ink)
-                                    .frame(width: 120, alignment: .leading)
-                                Text(entry.label.capitalized.replacingOccurrences(of: "Hud", with: "HUD")).font(Console.font(13)).foregroundStyle(Console.text)
-                            }
+                            keyRow(entry.key, entry.label.capitalized.replacingOccurrences(of: "Hud", with: "HUD"))
                         }
+                    }
+                    // The start screen's own spot keys (F1b), under the flight's: not flight keys, so not in `KeyLegend`.
+                    if column.first?.title != groups.first?.title {
+                        ConsoleHeading(text: "START SPOT").padding(.top, 10)
+                        keyRow("Click map", "Choose where flights start")
+                        keyRow("← →", "Turn its heading 15°")
+                        keyRow("↵ / Esc", "Keep it / cancel it")
+                        keyRow("X", "Clear the start spot")
+                        ConsoleHeading(text: "MAPS").padding(.top, 10)
+                        if AppModel.countryMapsEnabled { keyRow("T", "Town / Country") }
+                        keyRow("L", "Landmarks")
                     }
                 }
             }
@@ -590,6 +890,14 @@ struct StartKeysView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Console.background)
+    }
+
+    private func keyRow(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 12) {
+            Text(key).font(Console.font(13, bold: true)).foregroundStyle(Console.ink)
+                .frame(width: 120, alignment: .leading)
+            Text(label).font(Console.font(13)).foregroundStyle(Console.text)
+        }
     }
 }
 
@@ -675,7 +983,9 @@ struct StartRightColumn: View {
 
 #if DEBUG
 /// Capture builds only. With the start screen showing (GULLFIRE_START_SCREEN=1, or a launch without GULLFIRE_CITY):
-/// - GULLFIRE_START_KEYS="down,right,tab,…" presses those keys first (up down left right tab backtab return esc s a k cmdo);
+/// - GULLFIRE_START_SPOT="e,n,deg" first picks a start spot as a click on the map and the heading step would (F1b): the click
+///   at (e, n) metres, → until the heading is deg (a multiple of 15), then Return; "e,n,deg,step" leaves the step on (its still);
+/// - GULLFIRE_START_KEYS="down,right,tab,…" presses those keys next (up down left right tab backtab return esc s a k cmdo);
 /// - GULLFIRE_START_PNG=<file> then writes the console as a 1600 × 1000 picture (at 2×), drawn by SwiftUI's ImageRenderer;
 /// - GULLFIRE_START_THEN="esc" (or other keys) then presses those, 2 s after the picture (S1b: back to the paused flight, or Fly);
 /// - GULLFIRE_START_FLY=1 then presses Return, so a scripted launch goes start screen → fly.
@@ -691,9 +1001,24 @@ enum StartScreenHook {
         guard !ran else { return }
         ran = true
         guard env["GULLFIRE_START_KEYS"] != nil || env["GULLFIRE_START_PNG"] != nil || env["GULLFIRE_START_FLY"] != nil
-                || env["GULLFIRE_START_THEN"] != nil else { return }
+                || env["GULLFIRE_START_THEN"] != nil || env["GULLFIRE_START_SPOT"] != nil else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1))
+            if let text = env["GULLFIRE_START_SPOT"] {
+                let parts = text.split(separator: ",").map(String.init)
+                let v = parts.prefix(3).compactMap(Double.init)
+                // The map's package is opened with its preview; the click needs it.
+                for _ in 0..<40 where model.startCity == nil { try? await Task.sleep(for: .milliseconds(250)) }
+                if v.count == 3 {
+                    model.startMapClick(east: v[0], north: v[1])
+                    if let step = model.startScreen?.headingStep {
+                        let turns = ((Int(v[2]) - step.headingDeg) / StartSpot.stepDegrees % 24 + 24) % 24
+                        for _ in 0..<turns { model.startKey(.right) }
+                        if parts.count < 4 || parts[3] != "step" { model.startKey(.returnKey) }
+                    }
+                }
+                print("gullfire-start: spot \(text) -> kept \(model.startScreen?.spot.map { "\($0)" } ?? "none") step \(model.startScreen?.headingStep.map { "\($0)" } ?? "none") note \(model.startScreen?.spotNote ?? "-")")
+            }
             press(env["GULLFIRE_START_KEYS"] ?? "", model: model)
             try? await Task.sleep(for: .seconds(2))
             if let path = env["GULLFIRE_START_PNG"], let screen = model.startScreen {

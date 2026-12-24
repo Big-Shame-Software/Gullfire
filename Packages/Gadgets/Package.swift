@@ -44,8 +44,8 @@ let package = Package(
         .testTarget(name: "BSSRedactTests", dependencies: ["BSSRedact"]),
         .target(name: "BSSAssetStore"),
         .testTarget(name: "BSSAssetStoreTests", dependencies: ["BSSAssetStore"]),
-        // Help menu items, the problem writer, the idea inbox and the source-folder link. Every build.
-        .target(name: "BSSFeedback", dependencies: ["BSSRedact"]),
+        // Help › Report an Issue…: the app's GitHub new-issue page with the versions filled in. Every build.
+        .target(name: "BSSFeedback"),
         .testTarget(name: "BSSFeedbackTests", dependencies: ["BSSFeedback"]),
         // Debug menu. Every source file is inside #if DEBUG, so a Release build gets nothing from it.
         .target(name: "BSSDebugMenu", dependencies: ["BSSFeedback"]),

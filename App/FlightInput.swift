@@ -92,25 +92,127 @@ final class FlightInput {
         return c
     }
 
-    /// Game controller (`extendedGamepad`): left stick pitch and roll, triggers throttle, shoulder
-    /// buttons rudder. Polled once per frame. UNVERIFIED on hardware (no controller has been tested).
-    private func addController(to c: inout ControlInput, dt: Double) {
-        guard let pad = GCController.controllers().first?.extendedGamepad else { return }
-        func dead(_ v: Float) -> Double {
-            let d = Double(v)
-            return abs(d) < 0.15 ? 0 : d
+    // MARK: The game controller (G1, D-0114)
+
+    /// The controller that flies: the current one, preferring a DualSense. Nil when none is connected.
+    private var pad: GCController?
+    /// The buttons held at the last frame, so a button acts once per press (`PadMapping.presses`).
+    private var padHeld: Set<PadButton> = []
+    /// The palette line colour last sent to the light bar, so it is set only when it changes.
+    private var padLight: SIMD3<Float>?
+    /// A button's action, through the same path as its key (`FlightMTKView.onAction`). Called between frames, as a key is.
+    var onPadAction: ((String) -> Void)?
+    /// True while the controller may fly: the window is key and no start screen, route picker or save panel is over the flight
+    /// (the keys go nowhere else then either). Set by the flight view.
+    var padAllowed: () -> Bool = { true }
+    nonisolated(unsafe) private var padObservers: [NSObjectProtocol] = []
+
+    /// Starts watching for controllers: connect, disconnect and the current one changing. Called once the model is set.
+    func startController() {
+        let names: [Notification.Name] = [.GCControllerDidConnect, .GCControllerDidDisconnect,
+                                          .GCControllerDidBecomeCurrent, .GCControllerDidStopBeingCurrent]
+        for name in names {
+            padObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.choosePad() }
+            })
         }
-        let stickPitch = dead(pad.leftThumbstick.yAxis.value)
-        let stickRoll = dead(pad.leftThumbstick.xAxis.value)
-        let shoulders = Double(pad.rightShoulder.value) - Double(pad.leftShoulder.value)
-        // The triggers are throttle, an Advanced control: in Simple they do nothing, as Shift and Ctrl do not.
-        let triggers = ModeKeys.allows(key: "throttle", mode: model?.flightMode ?? .advanced)
-            ? (Double(pad.rightTrigger.value) - Double(pad.leftTrigger.value)) * 0.3 * dt : 0
-        c.pitch = clamp(c.pitch + stickPitch, -1, 1)
-        c.roll = clamp(c.roll + stickRoll, -1, 1)
-        c.yaw = clamp(c.yaw + shoulders, -1, 1)
-        throttle = clamp(throttle + triggers, 0, 1)
+        choosePad()
+    }
+
+    deinit {
+        for token in padObservers { NotificationCenter.default.removeObserver(token) }
+    }
+
+    /// Picks the controller to fly with: the current one if it is a DualSense, else any connected DualSense, else the current one,
+    /// else the first with an extended gamepad. The key list names the DualSense's buttons only when a DualSense is chosen.
+    private func choosePad() {
+        let all = GCController.controllers().filter { $0.extendedGamepad != nil }
+        let current = GCController.current.flatMap { $0.extendedGamepad != nil ? $0 : nil }
+        let chosen: GCController?
+        if let current, current.extendedGamepad is GCDualSenseGamepad {
+            chosen = current
+        } else if let dualSense = all.first(where: { $0.extendedGamepad is GCDualSenseGamepad }) {
+            chosen = dualSense
+        } else {
+            chosen = current ?? all.first
+        }
+        if chosen !== pad {
+            pad = chosen
+            padLight = nil
+            // A button already held when the controller is chosen does not act until it is pressed again.
+            padHeld = chosen?.extendedGamepad.map { Self.state(of: $0).buttons } ?? []
+            if let gamepad = chosen?.extendedGamepad { Self.keepButtonsFromSystem(gamepad) }
+        }
+        var dualSense = chosen?.extendedGamepad is GCDualSenseGamepad
+        #if DEBUG
+        // Capture builds: GULLFIRE_FAKE_PAD=1 shows the key list as with a DualSense, for the headless still (no controller needed).
+        if ProcessInfo.processInfo.environment["GULLFIRE_FAKE_PAD"] == "1" { dualSense = true }
+        #endif
+        if model?.padLegend != dualSense { model?.padLegend = dualSense }
+    }
+
+    /// The buttons the flight uses do not also do the system's thing (Create takes no screenshot). The PS button stays the system's.
+    private static func keepButtonsFromSystem(_ gamepad: GCExtendedGamepad) {
+        var elements: [GCControllerElement] = [
+            gamepad.buttonA, gamepad.buttonB, gamepad.buttonX, gamepad.buttonY, gamepad.dpad,
+            gamepad.leftShoulder, gamepad.rightShoulder, gamepad.leftTrigger, gamepad.rightTrigger,
+            gamepad.leftThumbstick, gamepad.buttonMenu,
+        ]
+        if let options = gamepad.buttonOptions { elements.append(options) }
+        if let dualSense = gamepad as? GCDualSenseGamepad { elements.append(dualSense.touchpadButton) }
+        for element in elements where element.preferredSystemGestureState != .disabled {
+            element.preferredSystemGestureState = .disabled
+        }
+    }
+
+    /// This frame's controller state, as `PadMapping` reads it. Cross, Circle, Square and Triangle are the extended gamepad's
+    /// A, B, X and Y; Options is its menu button and Create its options button.
+    private static func state(of gamepad: GCExtendedGamepad) -> PadState {
+        var buttons: Set<PadButton> = []
+        let pressed: [(PadButton, GCControllerButtonInput?)] = [
+            (.cross, gamepad.buttonA), (.circle, gamepad.buttonB), (.square, gamepad.buttonX), (.triangle, gamepad.buttonY),
+            (.dpadUp, gamepad.dpad.up), (.dpadDown, gamepad.dpad.down), (.dpadLeft, gamepad.dpad.left),
+            (.dpadRight, gamepad.dpad.right), (.options, gamepad.buttonMenu), (.create, gamepad.buttonOptions),
+            (.touchpad, (gamepad as? GCDualSenseGamepad)?.touchpadButton),
+        ]
+        for (button, input) in pressed where input?.isPressed == true { buttons.insert(button) }
+        return PadState(leftX: Double(gamepad.leftThumbstick.xAxis.value), leftY: Double(gamepad.leftThumbstick.yAxis.value),
+                        l1: Double(gamepad.leftShoulder.value), r1: Double(gamepad.rightShoulder.value),
+                        l2: Double(gamepad.leftTrigger.value), r2: Double(gamepad.rightTrigger.value), buttons: buttons)
+    }
+
+    /// The controller, polled once per frame: the left stick pitch (forward is nose down, as W; the Invert pitch setting flips it)
+    /// and roll, L1 R1 yaw, L2 R2 throttle (Advanced only), and each button once per press. The light bar takes the palette's
+    /// line colour. UNVERIFIED on hardware (no controller has been tested).
+    private func addController(to c: inout ControlInput, dt: Double) {
+        guard let pad, let gamepad = pad.extendedGamepad else { return }
+        if let light = pad.light, let line = model?.palette.line, line != padLight {
+            light.color = GCColor(red: line.x, green: line.y, blue: line.z)
+            padLight = line
+        }
+        let s = Self.state(of: gamepad)
+        guard padAllowed() else {
+            // Nothing flies or acts; a button held now does not act when the window comes back.
+            padHeld = s.buttons
+            return
+        }
+        let mode = model?.flightMode ?? .advanced
+        let axes = PadMapping.axes(s, invertPitch: model?.mouseInvert ?? false, mode: mode, dt: dt)
+        c.pitch = clamp(c.pitch + axes.pitch, -1, 1)
+        c.roll = clamp(c.roll + axes.roll, -1, 1)
+        c.yaw = clamp(c.yaw + axes.yaw, -1, 1)
+        throttle = clamp(throttle + axes.throttleDelta, 0, 1)
         c.throttle = throttle
+        let actions = PadMapping.presses(now: s.buttons, before: padHeld, mode: mode)
+        padHeld = s.buttons
+        if !actions.isEmpty {
+            // After this frame, as a key press would arrive: an action never changes the flight in the middle of a frame.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    for name in actions { self?.onPadAction?(name) }
+                }
+            }
+        }
     }
 }
 

@@ -128,7 +128,8 @@ public enum PlaceNames {
     /// aircraft's marker, in pixels) and every name already placed. A place with no fitting candidate is dropped.
     /// `projection` maps metres to the same pixels as `rect`.
     public static func layout(index: PlaceIndex, window: MapBox, reference: SIMD2<Double>, projection: CornerMapProjection,
-                              rect: CGRect, metrics: TextMetrics, padding: Double, aircraftSquare: CGRect?) -> [PlacedName] {
+                              rect: CGRect, metrics: TextMetrics, padding: Double, aircraftSquare: CGRect?,
+                              avoiding: [CGRect] = []) -> [PlacedName] {
         var places: [(index: Int, candidates: [(point: SIMD2<Double>, distance: Double)])] = []
         for i in index.places(overlapping: window) {
             let c = candidates(of: index.places[i], window: window, reference: reference)
@@ -148,7 +149,8 @@ public enum PlaceNames {
                                    width: width + 2 * padding, height: height + 2 * padding)
                 guard rect.contains(plate) else { continue }
                 if let aircraftSquare, plate.intersects(aircraftSquare) { continue }
-                guard !placed.contains(where: { $0.plate.intersects(plate) }) else { continue }
+                guard !placed.contains(where: { $0.plate.intersects(plate) }),
+                      !avoiding.contains(where: { $0.intersects(plate) }) else { continue }
                 placed.append(PlacedName(text: text, centre: centre, textOrigin: origin, plate: plate))
                 break
             }
@@ -196,7 +198,7 @@ public enum PlaceNames {
     /// dropped when at least one district is placed, and kept when none fits. A district never moves or drops a town.
     public static func wholeLayout(index: PlaceIndex, window: MapBox, projection: CornerMapProjection, rect: CGRect,
                                    metrics: TextMetrics, padding: Double, districts: [DistrictPoint] = [], home: String? = nil,
-                                   districtMetrics: TextMetrics? = nil) -> [PlacedName] {
+                                   districtMetrics: TextMetrics? = nil, avoiding: [CGRect] = []) -> [PlacedName] {
         let ppm = projection.pixelsPerMetre
         var places: [(index: Int, point: SIMD2<Double>, area: Double)] = []
         let middle = SIMD2(window.minEast + (window.maxEast - window.minEast) / 2, window.minNorth + (window.maxNorth - window.minNorth) / 2)
@@ -224,7 +226,8 @@ public enum PlaceNames {
             let plate = CGRect(x: origin.x - padding, y: origin.y - padding, width: width + 2 * padding, height: height + 2 * padding)
             guard rect.contains(plate) else { continue }
             guard entry.area * ppm * ppm >= Double(plate.width * plate.height) else { continue }
-            guard !placed.contains(where: { $0.plate.intersects(plate) }) else { continue }
+            guard !placed.contains(where: { $0.plate.intersects(plate) }),
+                  !avoiding.contains(where: { $0.intersects(plate) }) else { continue }
             placed.append(PlacedName(text: text, centre: centre, textOrigin: origin, plate: plate))
         }
         guard !districts.isEmpty else { return placed }
@@ -248,10 +251,32 @@ public enum PlaceNames {
                                height: dm.lineHeight + 2 * padding)
             guard rect.contains(plate) else { continue }
             guard !towns.contains(where: { $0.plate.intersects(plate) }),
-                  !placedDistricts.contains(where: { $0.plate.intersects(plate) }) else { continue }
+                  !placedDistricts.contains(where: { $0.plate.intersects(plate) }),
+                  !avoiding.contains(where: { $0.intersects(plate) }) else { continue }
             placedDistricts.append(PlacedName(text: text, centre: centre, textOrigin: origin, plate: plate, isDistrict: true))
         }
         return placedDistricts.isEmpty ? placed : towns + placedDistricts
+    }
+
+    /// The owner's own landmarks as names on a map view (P1b): each at its projected point, in the place names' style (centred, on
+    /// a plate). Taken in list order; one whose point is outside `window`, whose plate is not wholly in `rect`, or whose plate
+    /// meets one already placed is skipped. They are laid out first and the place names then avoid them (`avoiding`), so the
+    /// owner's names win a collision.
+    public static func ownLayout(_ landmarks: [OwnLandmark], window: MapBox, projection: CornerMapProjection, rect: CGRect,
+                                 metrics: TextMetrics, padding: Double) -> [PlacedName] {
+        var placed: [PlacedName] = []
+        for landmark in landmarks {
+            let text = landmark.name.uppercased()
+            guard !text.isEmpty, inside(SIMD2(landmark.east, landmark.north), window) else { continue }
+            let width = TextLayout.width(text, metrics: metrics)
+            let centre = projection.point(east: landmark.east, north: landmark.north)
+            let origin = CGPoint(x: centre.x - width / 2, y: centre.y - metrics.lineHeight / 2)
+            let plate = CGRect(x: origin.x - padding, y: origin.y - padding, width: width + 2 * padding,
+                               height: metrics.lineHeight + 2 * padding)
+            guard rect.contains(plate), !placed.contains(where: { $0.plate.intersects(plate) }) else { continue }
+            placed.append(PlacedName(text: text, centre: centre, textOrigin: origin, plate: plate))
+        }
+        return placed
     }
 
     /// Whether a placed name is hidden this frame: its plate meets one of `marks` (the aircraft's marker, the plan's rings).

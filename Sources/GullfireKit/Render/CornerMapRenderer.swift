@@ -125,6 +125,75 @@ struct MapExtras: Sendable {
     var home: String?
 }
 
+/// What a terrain package's map draws, prepared off the main thread: the contour and index lines as segments in metres
+/// (east, north, east, north) and the E0 dots as (east, north, size). Built once from the memory-mapped files; the map
+/// keeps these arrays (a few MB) and nothing else of the files.
+public struct TerrainMapData: Sendable {
+    public var contour: [SIMD4<Float>] = []
+    public var index: [SIMD4<Float>] = []
+    /// East, north, size (0...1, the height over the map's highest ground).
+    public var dots: [SIMD3<Float>] = []
+
+    public init() {}
+
+    /// Reads the terrain lines (by the manifest's `terrainLines`: "contour", "index") from lines.bin and the dots from
+    /// mappoints.bin. lines.bin is x = east, y = up, z = -north, 24 bytes a segment; mappoints.bin is x, y, z, size, 16 bytes a point.
+    static func read(_ city: CityPackage) -> TerrainMapData {
+        var data = TerrainMapData()
+        func segments(_ group: Manifest.LineGroupRange) -> [SIMD4<Float>] {
+            var out: [SIMD4<Float>] = []
+            out.reserveCapacity(group.count)
+            city.lines.withUnsafeBytes { raw in
+                for i in group.first..<(group.first + group.count) {
+                    let o = i * 24
+                    guard o + 24 <= raw.count else { break }
+                    let ax = raw.loadUnaligned(fromByteOffset: o, as: Float.self)
+                    let az = raw.loadUnaligned(fromByteOffset: o + 8, as: Float.self)
+                    let bx = raw.loadUnaligned(fromByteOffset: o + 12, as: Float.self)
+                    let bz = raw.loadUnaligned(fromByteOffset: o + 20, as: Float.self)
+                    out.append(SIMD4(ax, -az, bx, -bz))
+                }
+            }
+            return out
+        }
+        let groups = city.manifest.terrainLines ?? []
+        if let g = groups.first(where: { $0.name == "contour" }) { data.contour = segments(g) }
+        if let g = groups.first(where: { $0.name == "index" }) { data.index = segments(g) }
+        if let points = city.mapPoints {
+            let n = points.count / 16
+            data.dots.reserveCapacity(n)
+            points.withUnsafeBytes { raw in
+                for i in 0..<n {
+                    let o = i * 16
+                    data.dots.append(SIMD3(raw.loadUnaligned(fromByteOffset: o, as: Float.self),
+                                           -raw.loadUnaligned(fromByteOffset: o + 8, as: Float.self),
+                                           raw.loadUnaligned(fromByteOffset: o + 12, as: Float.self)))
+                }
+            }
+        }
+        return data
+    }
+
+    /// The dots drawn into a texture of `size` pixels through `projection`: (x, y, radius) in pixels for the dots inside it,
+    /// thinned evenly when more than `capacity` are inside. `scale` is the map's point scale.
+    static func dotInstances(_ dots: [SIMD3<Float>], projection: CornerMapProjection, size: CGSize, scale: Double, capacity: Int) -> [SIMD4<Float>] {
+        let radii = [TerrainStyle.mapDotSmallDiameterPt, TerrainStyle.mapDotMediumDiameterPt, TerrainStyle.mapDotLargeDiameterPt]
+            .map { Float(Double($0) * scale / 2) }
+        var inside: [SIMD4<Float>] = []
+        inside.reserveCapacity(min(dots.count, capacity))
+        for d in dots {
+            let p = projection.point(east: Double(d.x), north: Double(d.y))
+            let step = d.z < TerrainStyle.dotSmallBelow ? 0 : (d.z < TerrainStyle.dotMediumBelow ? 1 : 2)
+            let r = radii[step]
+            guard p.x >= -Double(r), p.y >= -Double(r), p.x <= size.width + Double(r), p.y <= size.height + Double(r) else { continue }
+            inside.append(SIMD4(Float(p.x), Float(p.y), r, 0))
+        }
+        guard inside.count > capacity else { return inside }
+        let stride = Double(inside.count) / Double(capacity)
+        return (0..<capacity).map { inside[Int(Double($0) * stride)] }
+    }
+}
+
 /// The water prepared off the main thread: the features kept in the whole view and in the near view, the labels' extras,
 /// and the prefault of the road file's pages (so the first texture build does not wait on the disk).
 private final class MapPrep: @unchecked Sendable {
@@ -134,6 +203,21 @@ private final class MapPrep: @unchecked Sendable {
     private var extras = MapExtras(places: PlaceIndex(places: []), borders: [], segments: [])
     private var finished = false
     private var sink: UInt8 = 0
+    private var terrain: TerrainMapData?
+
+    /// A terrain package's map data, stored just before `store` (which marks the work finished).
+    func storeTerrain(_ data: TerrainMapData) {
+        lock.lock()
+        terrain = data
+        lock.unlock()
+    }
+
+    /// The terrain map data once the background work is done, else nil (always nil for a city).
+    func terrainResult() -> TerrainMapData? {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished ? terrain : nil
+    }
 
     func store(whole: [SIMD4<Float>], near: [SIMD4<Float>], sink: UInt8, extras: MapExtras) {
         lock.lock()
@@ -193,6 +277,12 @@ final class CornerMapRenderer {
     private var retiredRoadBuffers: [MTLBuffer] = []
     private let extent: MapBox
     private let prep: MapPrep
+    /// A terrain package (TM2b): the map draws contours, index lines and the E0 dots, and no roads, water or names.
+    private let isTerrain: Bool
+    private var terrainBuffers: (contour: MTLBuffer?, index: MTLBuffer?) = (nil, nil)
+    private var terrainCounts: (contour: Int, index: Int) = (0, 0)
+    private var terrainDots: [SIMD3<Float>] = []
+    private var terrainAttached = false
     private var waterBuffers: (whole: MTLBuffer?, near: MTLBuffer?) = (nil, nil)
     private var waterCounts: (whole: Int, near: Int) = (0, 0)
     private var waterAttached = false
@@ -204,6 +294,20 @@ final class CornerMapRenderer {
     /// The layers the names were laid out for (L1): a flipped town or neighbourhood switch lays them out again.
     private var namesLayers = MapLayers()
     private var placedNames: [PlacedName] = []
+    /// The owner's own landmarks (P1b) and what the names were last laid out with: the list, whether they show, and whether the
+    /// places were ready. A change lays the names out again.
+    private var ownLandmarks: [OwnLandmark] = []
+    var ownLandmarkList: [OwnLandmark] { ownLandmarks }
+    private var namesOwn = NamesOwn()
+    private struct NamesOwn: Equatable {
+        var landmarks: [OwnLandmark] = []
+        var extrasReady = false
+    }
+
+    /// Sets the open map's own landmarks, shown as names when the Landmarks switch is on (the same views as place names).
+    func setOwnLandmarks(_ landmarks: [OwnLandmark]) {
+        if landmarks != ownLandmarks { ownLandmarks = landmarks }
+    }
     /// The place name runs for this frame: the near view, and the whole view with borders at the big size (`showsNames`).
     /// The renderer draws them with the HUD's text.
     private(set) var nameRuns: [TextRun] = []
@@ -288,13 +392,27 @@ final class CornerMapRenderer {
         roads = map
         roadBuffer = try map.map { try Renderer.sharedBuffer($0.data, device: device) }
         extent = MapBox(extent: city.manifest.extentM)
+        isTerrain = city.isTerrain
 
         // The water and the road pages are prepared on a background queue. Nothing waits for it on the main thread.
         let prep = MapPrep()
         self.prep = prep
         let box = extent
         let roadData = map?.data
+        if city.isTerrain {
+            // A terrain package: its own arrays, built on a thread of their own and handed over like the water. No water, roads
+            // or labels. A dedicated thread, not the shared utility queue, so a busy process (the full test run) whose GCD pool
+            // is taken by blocked work cannot hold the map back for minutes.
+            let thread = Thread {
+                prep.storeTerrain(TerrainMapData.read(city))
+                prep.store(whole: [], near: [], sink: 0, extras: MapExtras(places: PlaceIndex(places: []), borders: [], segments: []))
+            }
+            thread.qualityOfService = .utility
+            thread.name = "gullfire-terrain-map"
+            thread.start()
+        }
         DispatchQueue.global(qos: .utility).async {
+            if city.isTerrain { return }
             var sink: UInt8 = 0
             if let roadData {
                 roadData.withUnsafeBytes { raw in
@@ -476,6 +594,12 @@ final class CornerMapRenderer {
         mode == .near || (mode == .whole && size != .small)
     }
 
+    /// The own landmarks a view shows as names (P1b): all of them when the Landmarks switch is on and the view draws names at all
+    /// (`showsNames`), else none.
+    static func shownOwnLandmarks(_ list: [OwnLandmark], labels: LabelSwitches, mode: CornerMapMode, size: CornerMapSize) -> [OwnLandmark] {
+        labels.landmarks && showsNames(mode: mode, size: size) ? list : []
+    }
+
     /// What the whole view's name layout is given (L1): the town switch decides the places, the neighbourhood switch the
     /// districts. Without towns the districts are laid out alone, in all the room.
     static func wholeNameInputs(layers: MapLayers, places: PlaceIndex, districts: [DistrictPoint]) -> (places: PlaceIndex, districts: [DistrictPoint]) {
@@ -487,12 +611,16 @@ final class CornerMapRenderer {
     /// plan's rings are left out, every frame. Main thread. `GULLFIRE_MAP_NAMES=0` turns them off (measurement only).
     private func updateNames(key: BuildKey, aircraft: AircraftPose?, rect: CGRect) {
         let layers = labels.mapLayers(mode: key.mode, size: size)
-        guard Self.showsNames(mode: key.mode, size: size), layers.names, !Self.namesOffForMeasurement,
-              let extras = prep.result()?.extras, !extras.places.places.isEmpty else {
+        let own = Self.shownOwnLandmarks(ownLandmarks, labels: labels, mode: key.mode, size: size)
+        let extras = prep.result()?.extras
+        guard Self.showsNames(mode: key.mode, size: size), layers.names || !own.isEmpty, !Self.namesOffForMeasurement,
+              !(extras?.places.places.isEmpty ?? true) || !own.isEmpty else {
             nameRuns = []
             namesKey = nil
             return
         }
+        let places = layers.towns || layers.districts ? extras?.places ?? PlaceIndex(places: []) : PlaceIndex(places: [])
+        let ownState = NamesOwn(landmarks: own, extrasReady: extras != nil)
         let scale = key.scale
         let proj = CornerMapProjection(box: key.box, in: rect)
         var square: CGRect?
@@ -507,17 +635,23 @@ final class CornerMapRenderer {
             let c = proj.point(east: ring.point.x, north: ring.point.y)
             return CGRect(x: Double(c.x) - planRing, y: Double(c.y) - planRing, width: 2 * planRing, height: 2 * planRing)
         }
-        if namesKey != key || namesLayers != layers, key.mode != .near {
+        if namesKey != key || namesLayers != layers || namesOwn != ownState, key.mode != .near {
             namesKey = key
             namesLayers = layers
+            namesOwn = ownState
+            let ownNames = PlaceNames.ownLayout(own, window: key.box, projection: proj, rect: rect,
+                                                metrics: TextFont.metrics(pixelSize: Self.nameSize(scale: scale)),
+                                                padding: PlaceNames.platePt * scale)
+            let avoiding = ownNames.map(\.plate)
             let metrics = TextFont.metrics(pixelSize: Self.nameSize(scale: scale))
             let layoutStart = CACurrentMediaTime()
-            let inputs = Self.wholeNameInputs(layers: layers, places: extras.places, districts: extras.districts)
-            placedNames = PlaceNames.wholeLayout(index: inputs.places, window: key.box,
+            let inputs = Self.wholeNameInputs(layers: layers, places: places, districts: extras?.districts ?? [])
+            placedNames = ownNames + PlaceNames.wholeLayout(index: inputs.places, window: key.box,
                                                  projection: proj, rect: rect, metrics: metrics,
                                                  padding: PlaceNames.platePt * scale,
-                                                 districts: inputs.districts, home: extras.home,
-                                                 districtMetrics: TextFont.metrics(pixelSize: Self.districtSize(scale: scale)))
+                                                 districts: inputs.districts, home: extras?.home,
+                                                 districtMetrics: TextFont.metrics(pixelSize: Self.districtSize(scale: scale)),
+                                                 avoiding: avoiding)
             #if DEBUG
             if ProcessInfo.processInfo.environment["GULLFIRE_MAP_LOG"] == "1" {
                 let districts = placedNames.filter(\.isDistrict).count
@@ -525,15 +659,21 @@ final class CornerMapRenderer {
                              (CACurrentMediaTime() - layoutStart) * 1000, placedNames.count - districts, districts))
             }
             #endif
-        } else if namesKey != key || namesLayers != layers {
+        } else if namesKey != key || namesLayers != layers || namesOwn != ownState {
             namesKey = key
             namesLayers = layers
+            namesOwn = ownState
+            let ownNames = PlaceNames.ownLayout(own, window: key.box, projection: proj, rect: rect,
+                                                metrics: TextFont.metrics(pixelSize: Self.nameSize(scale: scale)),
+                                                padding: PlaceNames.platePt * scale)
             let reference = aircraft.map { SIMD2($0.east, $0.north) }
                 ?? SIMD2(key.box.minEast + key.box.width / 2, key.box.minNorth + key.box.height / 2)
             let metrics = TextFont.metrics(pixelSize: Self.nameSize(scale: scale))
             let layoutStart = CACurrentMediaTime()
-            placedNames = PlaceNames.layout(index: extras.places, window: key.box, reference: reference, projection: proj, rect: rect,
-                                            metrics: metrics, padding: PlaceNames.platePt * scale, aircraftSquare: square)
+            placedNames = ownNames + PlaceNames.layout(index: layers.towns ? places : PlaceIndex(places: []), window: key.box,
+                                                       reference: reference, projection: proj, rect: rect, metrics: metrics,
+                                                       padding: PlaceNames.platePt * scale, aircraftSquare: square,
+                                                       avoiding: ownNames.map(\.plate))
             if ProcessInfo.processInfo.environment["GULLFIRE_MAP_LOG"] == "1" {
                 print(String(format: "gullfire-map: names layout %.3f ms, %d names", (CACurrentMediaTime() - layoutStart) * 1000,
                              placedNames.count))
@@ -586,6 +726,7 @@ final class CornerMapRenderer {
     @discardableResult
     func encodeTexture(commands: MTL4CommandBuffer, slot index: Int, palette: Palette) -> Bool {
         let si = index % slots.count
+        if isTerrain { return encodeTerrainTexture(commands: commands, slot: index, palette: palette) }
         guard mode.isOn, let key = pendingKey, key != builtKeys[si], let roads, let roadBuffer else { return false }
         guard let prepared = prep.result() else { return false }
         let start = CACurrentMediaTime()
@@ -729,6 +870,101 @@ final class CornerMapRenderer {
             if let lastReadyMs {
                 print(String(format: "gullfire-map: ready after %.0f ms", lastReadyMs))
             }
+        }
+        return true
+    }
+
+    /// The terrain map's texture pass (TM2b): the contour lines, then the index lines over them, then the E0 dots, in the ink. The
+    /// near view draws the same arrays through its own projection (the texture's edge clips them). Built when the key changes and
+    /// the prepared arrays are ready, like the city's texture; nothing here reads a road, a water feature or a name.
+    private func encodeTerrainTexture(commands: MTL4CommandBuffer, slot index: Int, palette: Palette) -> Bool {
+        let si = index % slots.count
+        guard mode.isOn, let key = pendingKey, key != builtKeys[si], let terrain = prep.terrainResult() else { return false }
+        let start = CACurrentMediaTime()
+        if textures[si] == nil || textures[si]!.width != key.width || textures[si]!.height != key.height {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: key.width, height: key.height,
+                                                             mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]
+            d.storageMode = .private
+            var added: [MTLAllocation] = []
+            var removed: [MTLAllocation] = []
+            for j in textures.indices where textures[j]?.width != key.width || textures[j]?.height != key.height {
+                guard let made = device.makeTexture(descriptor: d) else { return false }
+                if let old = textures[j] { removed.append(old) }
+                textures[j] = made
+                added.append(made)
+            }
+            if !removed.isEmpty { residency.removeAllocations(removed) }
+            residency.addAllocations(added)
+            residency.commit()
+        }
+        guard let target = textures[si] else { return false }
+        if !terrainAttached {
+            // The line buffers are made once, on the main thread, from the prepared arrays (a copy of a few MB).
+            func make(_ a: [SIMD4<Float>]) -> MTLBuffer? {
+                a.isEmpty ? nil : a.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
+            }
+            terrainBuffers = (make(terrain.contour), make(terrain.index))
+            terrainCounts = (terrain.contour.count, terrain.index.count)
+            terrainDots = terrain.dots
+            let list = [terrainBuffers.contour, terrainBuffers.index].compactMap { $0 }
+            if !list.isEmpty { residency.addAllocations(list); residency.commit() }
+            terrainAttached = true
+        }
+
+        let local = CGRect(x: 0, y: 0, width: key.width, height: key.height)
+        let proj = CornerMapProjection(box: key.box, in: local)
+        let affine = proj.affine
+        let scale = key.scale
+        let ink = palette.line
+
+        let dots = TerrainMapData.dotInstances(terrainDots, projection: proj, size: local.size, scale: scale,
+                                               capacity: Self.dotCapacity)
+        let dotBuffer = slots[si].dots
+        if !dots.isEmpty {
+            dots.withUnsafeBytes { raw in dotBuffer.contents().copyMemory(from: raw.baseAddress!, byteCount: raw.count) }
+        }
+
+        let pass = MTL4RenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let bg = palette.background
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(bg.x), green: Double(bg.y), blue: Double(bg.z), alpha: 1)
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        let slot = slots[si]
+        var draw = 0
+        func drawMap(_ pipeline: MTLRenderPipelineState, buffer: MTLBuffer, count: Int, width: Float, color: SIMD3<Float>) {
+            guard count > 0, draw < Self.passDraws else { return }
+            let u = MapUniforms(viewport: SIMD2(Float(key.width), Float(key.height)), offset: affine.offset,
+                                slope: affine.slope, color: SIMD4(color, 1), widthPx: width,
+                                dashOn: 0, dashPeriod: 0, along: 0, rect: .zero)
+            slot.passUniforms[draw].contents().storeBytes(of: u, as: MapUniforms.self)
+            let table = slot.passTables[draw]
+            table.setAddress(buffer.gpuAddress, index: 0)
+            table.setAddress(slot.passUniforms[draw].gpuAddress, index: 1)
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setArgumentTable(table, stages: [.vertex, .fragment])
+            encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
+            draw += 1
+        }
+        // Dots first, so no line is hidden by one; then the contours, then the index lines over them.
+        drawMap(dotPipeline, buffer: dotBuffer, count: dots.count, width: 0, color: ink * TerrainStyle.mapDotLightness)
+        if let b = terrainBuffers.contour {
+            drawMap(segTexturePipeline, buffer: b, count: terrainCounts.contour, width: TerrainStyle.mapContourWidthPt * Float(scale),
+                    color: ink * TerrainStyle.mapContourLightness)
+        }
+        if let b = terrainBuffers.index {
+            drawMap(segTexturePipeline, buffer: b, count: terrainCounts.index, width: TerrainStyle.mapIndexWidthPt * Float(scale),
+                    color: ink * TerrainStyle.mapIndexLightness)
+        }
+        encoder.endEncoding()
+
+        builtKeys[si] = key
+        rebuilds += 1
+        lastEncodeMs = (CACurrentMediaTime() - start) * 1000
+        if lastReadyMs == nil, let requestedAt {
+            lastReadyMs = (CACurrentMediaTime() - requestedAt) * 1000
         }
         return true
     }

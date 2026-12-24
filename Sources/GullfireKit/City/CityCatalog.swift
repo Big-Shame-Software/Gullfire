@@ -1,5 +1,9 @@
 import Foundation
 
+/// Which kind of map a package is: a Town is a city package (format 1); a Country is a generated or real terrain package
+/// (format 2, `kind` "terrain"; D-0101).
+public enum MapFamily: String, Sendable { case town, country }
+
 /// One city package found on disk, described from its manifest and file sizes alone. The binary
 /// files are not mapped, so listing packages costs next to nothing.
 public struct CityEntry: Sendable, Identifiable, Equatable {
@@ -47,6 +51,11 @@ public struct CityEntry: Sendable, Identifiable, Equatable {
     public var hasPlaceholderOrigin: Bool { abs(origin.lat) < 1e-6 && abs(origin.lon) < 1e-6 }
     /// Area divided by the smallest area in this package's family (packages linked by containment).
     public var ratioToSmallest: Double = 1
+    /// Town (a city package) or Country (a terrain package).
+    public var family: MapFamily = .town
+    /// The display name of each packaged route, by key. Only a Country map has any: the names come from the manifest's `routes`
+    /// list (`routeKeys` keeps that list's order). Empty for a Town: its two routes are always "Scenic" and "River".
+    public var routeNames: [String: String] = [:]
 }
 
 /// Finds city packages in a list of folders and says how they nest.
@@ -119,7 +128,8 @@ public enum CityCatalog {
         guard binaries.allSatisfy({ fm.fileExists(atPath: folder.appendingPathComponent($0).path) }),
               let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
               let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
-              manifest.formatVersion == 1 else { return nil }
+              (manifest.formatVersion == 1 || (manifest.formatVersion == 2 && manifest.kind == "terrain")) else { return nil }
+        let family: MapFamily = manifest.formatVersion == 2 ? .country : .town
 
         let e = manifest.extentM
         let width = e.maxEast - e.minEast
@@ -132,14 +142,25 @@ public enum CityCatalog {
         let sizeClass: CityEntry.SizeClass = manifest.segmentCount < mediumSegments ? .small
             : manifest.segmentCount < largeSegments ? .medium : .large
 
-        return CityEntry(directory: folder, name: manifest.name, origin: manifest.origin, bbox: manifest.bbox,
+        let countryRoutes = family == .country
+            ? (manifest.routes ?? []).filter { fm.fileExists(atPath: folder.appendingPathComponent("routes/\($0.key).json").path) }
+            : []
+        var entry = CityEntry(directory: folder, name: manifest.name, origin: manifest.origin, bbox: manifest.bbox,
                          extent: e, extentWidthM: width, extentHeightM: height, areaKm2: area,
                          segmentCount: manifest.segmentCount, solidCount: manifest.solidCount,
-                         sizeOnDiskBytes: size, routeKeys: routeKeys(in: folder.appendingPathComponent("routes")),
-                         sizeClass: sizeClass, usesDrawDistance: DrawDistancePolicy.applies(areaKm2: area, segments: manifest.segmentCount),
+                         sizeOnDiskBytes: size,
+                         // A Country map lists the routes its manifest names (TM4), in that order, when their files are there.
+                         routeKeys: family == .country ? countryRoutes.map(\.key) : routeKeys(in: folder.appendingPathComponent("routes")),
+                         sizeClass: sizeClass,
+                         usesDrawDistance: family == .country
+                            ? DrawDistancePolicy.terrainDistance(segments: manifest.segmentCount) != nil
+                            : DrawDistancePolicy.applies(areaKm2: area, segments: manifest.segmentCount),
                          // The key is the real folder's name, so a package reached through a link keeps one key (C5 review).
                          key: folder.resolvingSymlinksInPath().lastPathComponent,
                          legacyKey: manifest.name != folder.resolvingSymlinksInPath().lastPathComponent ? manifest.name : nil)
+        entry.family = family
+        entry.routeNames = Dictionary(countryRoutes.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return entry
     }
 
     /// The route keys in a routes folder, in the order the app cycles them: scenic, river. The app loads exactly these
@@ -165,7 +186,8 @@ public enum CityCatalog {
         }
         for i in input.indices {
             for j in input.indices where i != j {
-                guard !input[i].hasPlaceholderOrigin, !input[j].hasPlaceholderOrigin, input[i].origin == input[j].origin,
+                guard input[i].family == .town, input[j].family == .town,   // a Country map is never related to a Town (or to another)
+                      !input[i].hasPlaceholderOrigin, !input[j].hasPlaceholderOrigin, input[i].origin == input[j].origin,
                       bboxContains(outer: input[j].bbox, inner: input[i].bbox) else { continue }
                 entries[i].containedIn.append(input[j].key)
                 entries[j].contains.append(input[i].key)

@@ -36,6 +36,10 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
+      configs:
+        # D-0091: the flight planner is optimised in the Debug build too (the owner runs Debug builds).
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
   Gullfire:
     type: application
     platform: macOS
@@ -47,6 +51,8 @@ targets:
         buildPhase: resources
     dependencies:
       - target: GullfireKit
+      - package: Gadgets
+        product: BSSFeedback
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.big-shame-software.Gullfire
@@ -55,8 +61,8 @@ targets:
         INFOPLIST_KEY_CFBundleIconName: AppIcon
         INFOPLIST_KEY_NSHumanReadableCopyright: "N©! Big Shame Software 2026. No rights reserved."
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.simulation-games
-        MARKETING_VERSION: "2.0.0"
-        CURRENT_PROJECT_VERSION: "10"
+        MARKETING_VERSION: "2.2.0"
+        CURRENT_PROJECT_VERSION: "12"
 schemes:
   Gullfire:
     build:

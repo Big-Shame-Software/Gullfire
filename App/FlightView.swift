@@ -14,7 +14,7 @@ final class OverlaySizer {
 
     /// The key list's natural size in points.
     func keyList(_ model: AppModel) -> CGSize {
-        let key = "\(model.hasGlider)|\(model.catalog.count >= 2)|\(model.flightMode.rawValue)|\(model.hud.cruising)|\(model.pixelsPerPoint)"
+        let key = "\(model.hasGlider)|\(model.catalog.count >= 2)|\(model.flightMode.rawValue)|\(model.hud.cruising)|\(model.pixelsPerPoint)|\(model.padLegend)"
         if key != keyKey {
             keyKey = key
             keyPoints = NSHostingView(rootView: KeyLegendView(model: model)).fittingSize

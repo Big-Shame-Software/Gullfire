@@ -2,6 +2,77 @@
 
 All notable changes to Gullfire are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Gullfire uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-24
+
+Gullfire 2.2.0 adds your own landmarks, shaped towers on NYC 1976 and DualSense controller support. 2.1.0 was never published, and its changes are listed under it.
+
+### Added
+
+- Own landmarks. L on the start screen opens a LANDMARKS list for the selected map, in Simple and in Advanced. While it is open every key goes to it. L does nothing during the start spot's heading step.
+- Adding a landmark by click: click the map, type a name (it starts as "Landmark N", the lowest number not in use on that map), press Return. A second click before Return moves the point. A click off the map is refused.
+- Adding a landmark by text: A opens a WHERE line for typed or pasted (⌘V) coordinates or a map link, with a preview line before Return, for example `40.75270, -73.97720 · Map centre`, or the reason it was refused.
+- R renames the selected landmark. ⌫ asks DELETE "NAME"?, and Return deletes. ↑ and ↓ choose, Esc goes back one step, and L or Esc closes the list.
+- What the reader accepts: decimal degrees, degrees and minutes, and degrees, minutes and seconds, with signs or N, S, E and W. A bare pair is latitude first, and is swapped when the first number cannot be a latitude or when the swapped reading is the one on the map. Links: Apple Maps, Google Maps, OpenStreetMap, Bing and `geo:`. An explicit pin wins over a view centre. A short link, or a link with only a search, an address or a name, is refused as needing a lookup, and nothing is fetched. Google directions links are refused.
+- On a map with no real position, such as one converted from 3D models, typed coordinates and links are refused, and a click still adds a landmark.
+- Own landmarks are kept for each map, in `~/Library/Application Support/Gullfire/Landmarks/<map file name>.json`. Names are trimmed, at most 60 characters, and never empty.
+- Own labels in 3D, 50 m over the ground, in the map's landmark style, under the Landmarks switch. On the corner and full maps they are drawn as names in the views where place names show. The start screen's map shows them when the Landmarks switch is on or the list is open. They share the landmark label cap with the map's own landmarks.
+- NYC 1976 tower shapes. Eight towers are built from stacked parts: the Empire State Building (11 parts) with its 1976 mast and antenna (381 m and 448.7 m), then the Chrysler Building (109), the Woolworth Building (14), the Bank of Manhattan at 40 Wall Street (31), the RCA Building (14), the Municipal Building (21), the General Electric Building (7) and the Chanin Building (29). That is 236 parts in `Tools/recipes/nyc1976/geometry/parts.geojson`, from OpenStreetMap, offered under the ODbL 1.0 with "© OpenStreetMap contributors". Each tower's label rises to the top of its parts.
+- DualSense controller support, tested on a real DualSense. The left stick pitches and rolls, L1 and R1 are the rudder, and L2 and R2 are the throttle (Advanced). Cross is Space, Circle is R, Square is C (Advanced), Triangle is U, the D-pad up and down are T and V (Advanced), D-pad left is Tab, D-pad right is L, Options is Z, Create is K and a touchpad click is H. Each button acts once per press, through the key's own path, so Simple mode's limits apply.
+- The DualSense's light bar takes the palette's line colour, and follows B.
+- With a DualSense chosen, the key list (K) puts the controller's name after each row it maps, for example `SPACE  CRUISE / MANUAL  [CROSS]`. The names are words, not symbols. With no DualSense the rows are as before.
+- With the L panel open, the controller does what the panel's keys do: D-pad left moves down, D-pad up and down move (Advanced), Cross turns the selected switch on or off, and D-pad right closes the panel.
+- Help ▸ Report an Issue… opens a new issue on Gullfire's GitHub page in your browser, with the app's version and build and the macOS version filled in. You edit it and submit it there; the app sends nothing.
+- Other extended gamepads use the same positions (A, B, X and Y as Cross, Circle, Square and Triangle), with no touchpad and no names in the key list. They have not been tried.
+
+### Changed
+
+- The stick's pitch sign. Before 2.2, the stick pushed forward raised the nose. Now forward is nose down, as W and mouse flight are. Invert pitch (Settings, under Mouse flight) flips the stick as well as the mouse. There is no separate controller setting.
+- The controller turns off the system's gestures for the buttons the flight reads, so Create no longer takes a screenshot. The PS button is left to macOS.
+- The controller is ignored while another app or window is in front, and while the start screen, the route picker or the save panel is open. A button held through that does nothing when it ends.
+- Which controller is used: the current one if it is a DualSense, else any connected DualSense, else the current one, else the first extended gamepad. It is chosen again when one connects or goes.
+- NYC 1976's package changes. It draws 20,399 solids for its 20,171 buildings. Street routes 2, 3, 4 and 6 and the street graph change. Scenic and River are unchanged.
+- The NYC 1976 build's acceptance check counts buildings (the packer's solids, less the parts, plus the parents they replace), not solids, so parts do not push it over its maximum of 20,372. The limit is unchanged. The log still reads `buildings: N`, and the receipt adds `solids`.
+- The 2.1.0 changes are part of this release: the start spot, its heading step, its planned first leg, and GullfireKit compiled with `-O` in Debug builds.
+
+### Known issues
+
+- The controller has been tried on a DualSense only. Other controllers are untested.
+- The Invert pitch setting sits under Mouse flight, and its footer speaks only of the mouse, though it now flips the stick too.
+- Own landmarks: on the corner map a name can lie under the aircraft marker, and the map hides it there. A landmark keeps its position in metres, so a map rebuilt with another origin moves it. Paste works only in the list's typing steps. VoiceOver is not told when a step changes.
+- The Empire State's mast and antenna, the Woolworth top, the three-step cut of round, domed and pyramid roofs, and Chanin's top part are estimates. The tier heights are mapper values from OpenStreetMap, with no survey cited. No observation-deck rebuild or later penthouse could be told apart in the data, so none was removed.
+- On NYC 1976, in a simulated test of 1,176 entry starts, 3 brought a banked wingtip under 15 m from the AT&T Telephone Building (141.1 m), at worst by −3.93 m (a negative wing clearance), with no nudge. The collision check looks only at the aircraft's own point. The new parts collide with nothing; they change the endless loop the entry joins. Chicago and ChicagoCity show the same in that test (−5.0 m and −10.0 m). It is a headless test, and we have not seen it in a window.
+- The known issues of 2.1.0 still stand.
+
+## [2.1.0] - 2026-12-17
+
+Gullfire 2.1.0 adds one thing: you can choose where a flight starts. Pick a spot and a heading on the start screen's map, and every flight on that map begins there.
+
+### Added
+
+- A start spot, chosen on the start screen. Click a place on the map in the middle: if the map accepts it, you see a square with a cross and a dashed arrow, and a line under the map that begins HEADING. The arrow first faces the middle of the map. If the map refuses the place, no spot is kept, and the line gives the reason: OFF THE MAP, TOO NEAR THE EDGE (within 400 m of an edge) or ROOFS ABOVE THE CEILING. A spot you kept before stays.
+- A heading step after the click. ← and → turn the heading 15° for each press, and every other key is ignored while the step is on. Return keeps the spot and the arrow turns solid. Esc cancels the new pick and a spot you kept before stays.
+- Every flight on that map then starts at the spot, with the aircraft's nose along the heading you chose. The spot and its heading are kept for each map, in the app's preferences, across launches. X on the start screen clears the kept spot, and it does nothing with no spot kept. With no spot, every flight starts as in 2.0.
+- A kept spot that the map refuses when it opens, for example after you rebuild the map, is dropped. The line under the map then begins START SPOT CLEARED: and gives the reason.
+- How each kind of flight uses the spot, as the line under the map says. A route (Scenic or River): a planned leg over the roofs from the spot onto the route, then the route takes over. A saved plan: the plan is flown from the spot, and its first leg leaves along the heading. Endless flight: a planned leg to the first loop. Free pilot, or a route with Pilot set to Manual: you fly by hand from the spot, facing the heading. Point-and-loop: the full map opens, paused, with the aircraft at the spot, for your points.
+- A height rule. The aircraft starts just above the roofs: the tallest roof within 250 m of the spot, plus 15 m, and never below 15 m. The line under the map shows that height, for example 32 M UP.
+- A wait at the spot while the first leg is planned. A notice counts the seconds, for example START: PLANNING THE WAY TO SCENIC · 7 S, and for endless flight it can first read START: READING THE STREETS. The wait is 10 seconds at most, reading the streets included. Choosing something else during the wait (C, a route, a plan or U) ends it at once.
+- If planning is not done in 10 seconds, the aircraft leaves the spot in cruise. A route joins that route as 2.0 did, climbing above the roofs first if it needs to. A saved plan joins the nearest route. Endless flight starts as U starts it. If its streets are still being read, it joins the nearest route first, and the endless loop starts once the streets are read, unless you have chosen something else by then. Each case has its own notice, starting START:.
+- The start spot works in Simple and in Advanced.
+- K on the start screen lists the keys of the step under START SPOT.
+
+### Changed
+
+- GullfireKit, the framework that holds the flight code, is now compiled optimised (`-O`) in the Debug configuration too, as it is in Release. Without it, planning a start leg took 6 to 65 seconds in a Debug build. Stepping through GullfireKit in the debugger now shows optimised code.
+- The app's preferences now also keep the start spot and its heading for each map. `PRIVACY.md` says so.
+
+### Known issues
+
+- The start spot can only be chosen with the mouse. There is no keyboard or VoiceOver way to pick one yet.
+- A far start spot can take many minutes to reach the route. In a simulated test (no window), we flew 216 flights on each of three maps: a fixed grid of 9 spots, 4 headings and 6 kinds of flight. The longest time from the spot to the route was 197 s on Chicago — Loop, River North & Streeterville. It was 829 s on Chicago — Citywide & Inner Suburbs, and 1,384 s (about 23 minutes) on Cook County & Surrounding Area.
+- Where no way to the route can be built, the aircraft circles at the spot until you choose a route or a plan, as after a plan. That happened in 3, 7 and 30 of the 216 flights on those three maps.
+- The height under the map's start line is the height the rule gives. A flight whose first leg climbs at once can start a little higher: in our Chicago runs the line showed 32 m and the flights started at 37 to 39 m.
+- The known issues of 2.0.0 still stand.
+
 ## [2.0.0] - 2026-12-08
 
 Gullfire 2.0.0 is a major version: street mode is gone, and the start screen now opens first. 1.4.5 was an in-between build that was never published, and its changes are listed here.

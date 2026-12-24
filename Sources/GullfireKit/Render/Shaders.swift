@@ -69,4 +69,27 @@ public enum Shaders {
         return u.color * a * i.strength;
     }
     """
+
+    /// Added to `source` only for a terrain package. The dot field (D-0094): one screen-facing round dot per point, in three
+    /// sizes by the point's `size`, with no fade. It reuses `GU` and `pointF`; the constants are `TerrainStyle`'s.
+    public static let terrainSource = """
+    vertex PointOut terrainPointV(uint vid [[vertex_id]], uint iid [[instance_id]], const device float4 *p [[buffer(0)]], constant GU &u [[buffer(1)]]) {
+        const float2 corner[4] = { {-1,-1},{1,-1},{-1,1},{1,1} };
+        float4 q = p[iid];
+        float3 w = q.xyz;
+        PointOut o; o.local = float2(0); o.radius = 0; o.strength = 1.0;
+        float4 P = u.vp * float4(w, 1);
+        // fadeStart carries the draw distance (0 for none): a dot past it is not drawn, as its ground tile is not.
+        float d = distance(w, u.eye);
+        if (d < u.nearest || (u.fadeStart > 0.0 && d > u.fadeStart) || P.w < 1.0) { o.pos = float4(2, 2, 2, 1); return o; }
+        // radiusPx is half the standard line width: a diameter of 1x.
+        float m = q.w < \(TerrainStyle.dotSmallBelow) ? \(TerrainStyle.dotSmallDiameter) : (q.w < \(TerrainStyle.dotMediumBelow) ? \(TerrainStyle.dotMediumDiameter) : \(TerrainStyle.dotLargeDiameter));
+        float r = u.radiusPx * m;
+        float2 hv = 0.5 * u.viewport;
+        float2 off = corner[vid] * (r + 1.0);
+        o.pos = float4(P.xy + off / hv * P.w, P.z * (1.0 + \(TerrainStyle.dotDepthBias)), P.w);
+        o.local = off; o.radius = r;
+        return o;
+    }
+    """
 }

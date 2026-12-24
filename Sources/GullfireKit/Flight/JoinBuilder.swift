@@ -12,9 +12,18 @@ public struct JoinSettings: Sendable {
     public var maxEast: Double
     public var minNorth: Double
     public var maxNorth: Double
+    /// The ground the joins fly above. Flat (0) unless a terrain package says otherwise. On terrain `altitude` is the height
+    /// above the ground a stretch is flown at, `maxTop` is the most a join may be above the ground, and `maxClimb` is measured
+    /// from the stretch height above the ground at the join's end.
+    public var ground: GroundModel
+    /// The highest altitude a join may reach: the map's ceiling less 20 m. Unlimited on cities.
+    public var ceiling: Double
 
     public init(altitude: Double, joinSpeedKt: Double, maxJoin: Double, maxClimb: Double, maxTop: Double, cellSize: Double,
-                minEast: Double, maxEast: Double, minNorth: Double, maxNorth: Double) {
+                minEast: Double, maxEast: Double, minNorth: Double, maxNorth: Double,
+                ground: GroundModel = .flat, ceiling: Double = .infinity) {
+        self.ground = ground
+        self.ceiling = ceiling
         self.altitude = altitude
         self.joinSpeedKt = joinSpeedKt
         self.maxJoin = maxJoin
@@ -58,11 +67,16 @@ public enum JoinBuilder {
             if path.contains(where: { $0.x <= s.minEast || $0.x >= s.maxEast || $0.y <= s.minNorth || $0.y >= s.maxNorth }) {
                 continue
             }
-            let alt = riverProfile(path, obstacles: obstacles, cellSize: s.cellSize, altFloor: s.altitude)
-            if (alt[0] - s.altitude) / planGradient > s.maxClimb || (alt[alt.count - 1] - s.altitude) / planGradient > s.maxClimb {
+            let alt = riverProfile(path, obstacles: obstacles, cellSize: s.cellSize, altFloor: s.altitude, ground: s.ground)
+            // The height a stretch is flown at at each end: `altitude` above the ground there (the ground is 0 on cities).
+            let startBase = s.altitude + s.ground.height(path[0]), endBase = s.altitude + s.ground.height(path[path.count - 1])
+            if (alt[0] - startBase) / planGradient > s.maxClimb || (alt[alt.count - 1] - endBase) / planGradient > s.maxClimb {
                 continue
             }
-            if (alt.max() ?? 0) > s.maxTop { continue }
+            var top = 0.0
+            for i in 0..<alt.count { top = max(top, alt[i] - s.ground.height(path[i])) }
+            if top > s.maxTop { continue }
+            if (alt.max() ?? 0) > s.ceiling - 20 { continue }
             return Join(path: path, alt: alt, startAlt: alt[0], endAlt: alt[alt.count - 1], length: pathLength(path))
         }
         return nil
@@ -154,9 +168,11 @@ public enum JoinBuilder {
     }
 
     /// The River rule on a join. Returns the altitude at each path point.
-    static func riverProfile(_ path: [SIMD2<Double>], obstacles: ObstacleSource, cellSize: Double, altFloor: Double) -> [Double] {
-        var req = path.map { max(altFloor, heightNear($0, w: 20.0, obstacles: obstacles, cellSize: cellSize) + 33.0) }
-        let base = [Double](repeating: altFloor, count: path.count)
+    /// `ground` lifts the floor to `altFloor` above the ground at each point (the ground is 0 on cities, so `altFloor + 0.0`).
+    static func riverProfile(_ path: [SIMD2<Double>], obstacles: ObstacleSource, cellSize: Double, altFloor: Double,
+                             ground: GroundModel = .flat) -> [Double] {
+        let base = path.map { altFloor + ground.height($0) }
+        var req = path.indices.map { max(base[$0], heightNear(path[$0], w: 20.0, obstacles: obstacles, cellSize: cellSize) + 33.0) }
         let n = path.count
         // Raised points are found once, before the gap merge.
         var raisedIdx = [Int]()

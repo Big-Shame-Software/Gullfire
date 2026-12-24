@@ -64,6 +64,8 @@ def run(city, city_dir, adapters=None, log=print):
     if adapter_id not in adapters:
         raise ConvertError(f"no adapter {adapter_id!r} (adapters found: {', '.join(sorted(adapters)) or 'none'})")
     adapter = adapters[adapter_id]
+    if getattr(adapter, "kind", "city") != "city":
+        raise ConvertError(f"{adapter.id} is a {adapter.kind} adapter; build terrain maps with Tools/convert_terrain.py")
     mask_path = mask = None
     if city.get("landMask"):
         mask_path = city["landMask"]

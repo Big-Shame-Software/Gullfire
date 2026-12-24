@@ -1,8 +1,12 @@
 """Writes small little-endian GeoTIFFs for the tests: classic or BigTIFF, strips or tiles, deflate or none,
 predictors 2 and 3. Not a test module (no test_ prefix), so unittest discovery skips it.
 
-Compression 8 (or 32946) deflates each block; any other value writes the blocks uncompressed under that tag,
-which is how the tests make a file the reader must refuse (for example compression 5, LZW).
+Compression 8 (or 32946) deflates each block; 5 compresses it with LZW (lzw_encode, as libtiff writes it); any
+other value writes the blocks uncompressed under that tag, which is how the tests make a file the reader must
+refuse (for example 7, JPEG).
+
+Geographic rasters: geog_epsg=4269 writes model type 2 (lon/lat) and GeoKey 2048; x0, y0 and cell are then degrees.
+extra_keys adds more (key, value) SHORT GeoKeys, for example (2050, 6269) or (2054, 9102).
 
 Layout: by default the image data follows the header and the tag values and IFD come after it (the layout GDAL
 and libtiff write for ordinary files, so the reader must fetch the IFD where it is). ifd_first=True puts the IFD
@@ -37,8 +41,63 @@ def _encode(block, predictor):
     raise ValueError(f"predictor {predictor} is not one of 1, 2, 3")
 
 
+def lzw_encode(data):
+    """TIFF LZW as libtiff 5 writes it: MSB-first codes of 9 to 12 bits, Clear 256 first, EOI 257, the table
+    cleared when it holds 4094 codes. Slow (pure Python); the tests keep blocks small."""
+    out = bytearray()
+    acc = nacc = 0
+    state = {"width": 9, "next": 258}
+
+    def emit(code):
+        nonlocal acc, nacc
+        acc = (acc << state["width"]) | code
+        nacc += state["width"]
+        while nacc >= 8:
+            nacc -= 8
+            out.append((acc >> nacc) & 0xFF)
+        acc &= (1 << nacc) - 1
+
+    def grew():
+        """The encoder's table gained an entry: clear it when full, else widen the codes when needed."""
+        state["next"] += 1
+        if state["next"] == 4094:
+            emit(256)
+            state["width"], state["next"] = 9, 258
+            return True
+        if state["next"] > (1 << state["width"]) - 1:
+            state["width"] += 1
+        return False
+
+    emit(256)
+    table = {}
+    cur = None
+    for byte in bytes(data):
+        if cur is None:
+            cur = byte
+            continue
+        key = cur * 256 + byte
+        code = table.get(key)
+        if code is not None:
+            cur = code
+            continue
+        emit(cur)
+        table[key] = state["next"]
+        if grew():
+            table.clear()
+        cur = byte
+    if cur is not None:
+        emit(cur)
+        if grew():
+            table.clear()
+    emit(257)
+    if nacc:
+        out.append((acc << (8 - nacc)) & 0xFF)
+    return bytes(out)
+
+
 def write_geotiff(path, array, x0, y0, cell, *, epsg=None, nodata=None, bigtiff=False, tiled=False, tile=16,
-                  rows_per_strip=1, compression=8, predictor=1, pixel_is_point=False, ifd_first=False):
+                  rows_per_strip=1, compression=8, predictor=1, pixel_is_point=False, ifd_first=False,
+                  geog_epsg=None, extra_keys=()):
     """Write a single-band GeoTIFF. Row 0 is the north edge; (x0, y0) is the top-left corner in metres.
 
     With pixel_is_point the tiepoint is the centre of the top-left cell and GeoKey 1025 says so; x0, y0 stay the
@@ -76,6 +135,8 @@ def write_geotiff(path, array, x0, y0, cell, *, epsg=None, nodata=None, bigtiff=
     data = [_encode(b, predictor) for b in blocks]
     if compression in (8, 32946):
         data = [zlib.compress(d) for d in data]
+    elif compression == 5:
+        data = [lzw_encode(d) for d in data]
     sizes = [len(d) for d in data]
 
     big = bool(bigtiff)
@@ -111,7 +172,10 @@ def write_geotiff(path, array, x0, y0, cell, *, epsg=None, nodata=None, bigtiff=
         specs[33550] = num(_DOUBLE, "d", [cell, cell, 0.0])
         tie_x, tie_y = (x0 + cell / 2, y0 - cell / 2) if pixel_is_point else (x0, y0)
         specs[33922] = num(_DOUBLE, "d", [0.0, 0.0, 0.0, tie_x, tie_y, 0.0])
-        keys = [(1024, 1), (1025, 2 if pixel_is_point else 1)]
+        keys = [(1024, 2 if geog_epsg is not None else 1), (1025, 2 if pixel_is_point else 1)]
+        if geog_epsg is not None:
+            keys.append((2048, int(geog_epsg)))
+        keys += [(int(k), int(v)) for k, v in extra_keys]
         if epsg is not None:
             keys.append((3072, int(epsg)))
         flat = [1, 1, 0, len(keys)]

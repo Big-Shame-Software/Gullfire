@@ -3,9 +3,11 @@ GULLFIRE_PRIVATE_ADAPTERS when it is set.
 
 Each adapter is one .py file whose name does not start with "_" (contract: Tools/mapgen/adapters/__init__.py).
 Modules are loaded by path, so the private folder needs no __init__.py. Refused, with the file named:
-a module missing ID, TAG, SUMMARY, sources or convert; a TAG other than "public" or "restricted"; a
-"restricted" adapter in the public folder; two adapters with one ID; a private folder that is missing or
-inside this repository.
+a module missing ID, TAG, SUMMARY, sources or convert; a TAG other than "public" or "restricted"; a KIND other
+than "city" or "terrain"; a "restricted" adapter in the public folder; two adapters with one ID; a private folder
+that is missing or inside this repository. A module may declare KIND; a missing KIND counts as "city".
+Public city adapters live in adapters/, public terrain adapters in terrain_adapters/ (KIND = "terrain"); each
+public folder takes only its own kind. Private modules may be either kind.
 """
 import ast
 import importlib.util
@@ -13,7 +15,9 @@ import os
 
 ENV = "GULLFIRE_PRIVATE_ADAPTERS"
 TAGS = ("public", "restricted")
+KINDS = ("city", "terrain")
 PUBLIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "adapters")
+TERRAIN_PUBLIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "terrain_adapters")
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
@@ -29,6 +33,7 @@ class Adapter:
         self.id = module.ID
         self.tag = module.TAG
         self.summary = module.SUMMARY
+        self.kind = getattr(module, "KIND", "city")
 
     def sources(self, config):
         return self.module.sources(config)
@@ -63,7 +68,7 @@ def _inside(path, root):
     return path == root or path.startswith(root + os.sep)
 
 
-def _load(path, private, index):
+def _load(path, private, index, public_kind="city"):
     name = f"gullfire_adapter_{'private' if private else 'public'}_{index}_{os.path.basename(path)[:-3]}"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -79,16 +84,25 @@ def _load(path, private, index):
             raise AdapterError(f"{path}: {attr}() is missing")
     if module.TAG not in TAGS:
         raise AdapterError(f"{path}: TAG is {module.TAG!r}; it must be \"public\" or \"restricted\"")
+    kind = getattr(module, "KIND", "city")
+    if kind not in KINDS:
+        raise AdapterError(f"{path}: KIND is {kind!r}; it must be \"city\" or \"terrain\"")
     if not private and module.TAG != "public":
         raise AdapterError(f"{path}: a restricted adapter is in the public folder. Restricted adapters live outside "
                            f"the repository, in the folder {ENV} names")
+    if not private and kind != public_kind:
+        if kind == "terrain":
+            raise AdapterError(f"{path}: a terrain adapter is in the city adapters folder; terrain adapters live in "
+                               "Tools/mapgen/terrain_adapters")
+        raise AdapterError(f"{path}: the terrain adapters folder takes only KIND = \"terrain\" adapters")
     return Adapter(module, path, private)
 
 
-def discover(public_dir=PUBLIC_DIR, private_dir=None, use_env=True, repo_root=REPO_ROOT):
+def discover(public_dir=PUBLIC_DIR, private_dir=None, use_env=True, repo_root=REPO_ROOT, public_kind="city"):
     """All adapters, keyed by ID: the public folder first, then the private one.
 
-    private_dir defaults to $GULLFIRE_PRIVATE_ADAPTERS when use_env is true. An empty variable counts as unset."""
+    private_dir defaults to $GULLFIRE_PRIVATE_ADAPTERS when use_env is true. An empty variable counts as unset.
+    public_kind is the one kind the public folder may hold. Private modules may be either kind."""
     if private_dir is None and use_env:
         private_dir = os.environ.get(ENV) or None
     folders = [(public_dir, False)]
@@ -102,8 +116,14 @@ def discover(public_dir=PUBLIC_DIR, private_dir=None, use_env=True, repo_root=RE
     found = {}
     for folder, private in folders:
         for i, path in enumerate(module_files(folder)):
-            adapter = _load(path, private, i)
+            adapter = _load(path, private, i, public_kind)
             if adapter.id in found:
                 raise AdapterError(f"adapter id {adapter.id!r} is defined twice: {found[adapter.id].path} and {path}")
             found[adapter.id] = adapter
     return found
+
+
+def discover_terrain(private_dir=None, use_env=True, repo_root=REPO_ROOT):
+    """The terrain adapters only: the public terrain folder and the private folder (its terrain modules)."""
+    found = discover(TERRAIN_PUBLIC_DIR, private_dir, use_env, repo_root, public_kind="terrain")
+    return {key: a for key, a in found.items() if a.kind == "terrain"}

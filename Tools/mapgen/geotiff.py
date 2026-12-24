@@ -4,11 +4,14 @@ Standard library and numpy only. Made for Tools/mapgen/raster_heights.py: lidar 
 published as one large GeoTIFF per map sheet (1 GB or more), and only the part under a map is needed. Over
 HTTP only the header, the strip or tile tables, and the strips or tiles that cross the window are fetched.
 
-Handles: little-endian TIFF and BigTIFF; strips or tiles; uncompressed or Deflate data; predictor none,
-horizontal (2) or floating point (3); one sample per pixel of float32/float64, int16/int32 or uint8/16/32;
-georeferencing by ModelPixelScale and ModelTiepoint with no rotation; GDAL's no-data tag. Anything else
-(big-endian, LZW, JPEG, several bands, a rotated grid) stops with a message: convert the file with GDAL
-(gdal_translate -co COMPRESS=DEFLATE) first.
+Handles: little-endian TIFF and BigTIFF; strips or tiles; uncompressed, Deflate or LZW data (LZW as libtiff 5
+and later writes it: most significant bit first; the old least-significant-bit-first kind is refused);
+predictor none, horizontal (2) or floating point (3); one sample per pixel of float32/float64, int16/int32 or
+uint8/16/32; georeferencing by ModelPixelScale and ModelTiepoint with no rotation; GDAL's no-data tag. The
+GeoKeys that say what the raster is are read: model type (projected or geographic, so `geographic`), the
+projected CRS (`epsg`), the geographic CRS (`geog_epsg`), the datum, the angular units and the vertical CRS.
+Anything else (big-endian, JPEG, LERC, several bands, a rotated grid) stops with a message: convert the file
+with GDAL (gdal_translate -co COMPRESS=DEFLATE) first.
 
     uv run --with numpy python -I Tools/mapgen/geotiff.py <path or URL>    prints size, grid, projection, layout
 
@@ -120,6 +123,67 @@ class _Remote:
                 wait *= 2
 
 
+def lzw_decode(raw, need, where="LZW data"):
+    """Decode one TIFF LZW block (libtiff 5+: MSB-first codes of 9 to 12 bits, Clear 256, EOI 257, early change).
+
+    `need` is the number of bytes the block must hold; a stream that gives more, or ends with less, is refused,
+    as is a code that is not in the table. A stream with no EOI code is accepted once it has given `need` bytes."""
+    if len(raw) >= 2 and raw[0] == 0 and raw[1] & 1:
+        raise RasterError(f"{where}: old-style (least-significant-bit-first) LZW is not handled; "
+                          f"gdal_translate -co COMPRESS=DEFLATE makes a file that is")
+    base = [bytes((i,)) for i in range(256)] + [b"", b""]
+    table = list(base)
+    out, total = bytearray(need), 0
+    acc = nacc = pos = 0
+    n = len(raw)
+    width, limit, nxt, prev = 9, 511, 258, None
+    while total < need:
+        while nacc < width:
+            if pos >= n:
+                break
+            acc = (acc << 8) | raw[pos]
+            pos += 1
+            nacc += 8
+        if nacc < width:
+            break
+        nacc -= width
+        code = (acc >> nacc) & ((1 << width) - 1)
+        acc &= (1 << nacc) - 1
+        if code == 257:
+            break
+        if code == 256:
+            del table[258:]
+            width, limit, nxt, prev = 9, 511, 258, None
+            continue
+        if prev is None:
+            if code > 255:
+                raise RasterError(f"{where}: corrupt LZW data (code {code} after a clear code)")
+            entry = table[code]
+        else:
+            if code < nxt:
+                entry = table[code]
+                new = prev + entry[:1]
+            elif code == nxt:
+                entry = new = prev + prev[:1]
+            else:
+                raise RasterError(f"{where}: corrupt LZW data (code {code} is not in the table of {nxt})")
+            if nxt < 4096:
+                table.append(new)
+                nxt += 1
+                if nxt == limit and width < 12:
+                    width += 1
+                    limit = limit * 2 + 1
+        end = total + len(entry)
+        if end > need:
+            raise RasterError(f"{where}: corrupt LZW data (more than the {need} bytes the block holds)")
+        out[total:end] = entry
+        total = end
+        prev = entry
+    if total < need:
+        raise RasterError(f"{where}: LZW data ends after {total} of {need} bytes")
+    return bytes(out)
+
+
 class Window:
     def __init__(self, data, x0, y0, cell):
         self.data, self.x0, self.y0, self.cell = data, x0, y0, cell
@@ -196,7 +260,7 @@ class Raster:
         if (fmt, bits) not in _DTYPES:
             raise RasterError(f"{self.source}: sample format {fmt} of {bits} bits is not handled")
         self.dtype = np.dtype(_DTYPES[(fmt, bits)])
-        if self.compression not in (1, 8, 32946):
+        if self.compression not in (1, 5, 8, 32946):
             raise RasterError(f"{self.source}: compression {self.compression} is not handled; "
                               f"gdal_translate -co COMPRESS=DEFLATE makes one that is")
         if self.predictor not in (1, 2, 3):
@@ -212,7 +276,17 @@ class Raster:
         i, j, _, x, y, _ = tags[33922][:6]
         keys = tags.get(34735, ())
         geo = {keys[k]: keys[k + 3] for k in range(4, len(keys) - 3, 4) if keys[k + 1] == 0}
+        self.geokeys = {keys[k]: (keys[k + 1], keys[k + 2], keys[k + 3]) for k in range(4, len(keys) - 3, 4)}
+        ascii_params = tags.get(34737) or ""
+        cit = self.geokeys.get(2049)
+        self.geog_citation = (ascii_params[cit[2]:cit[2] + cit[1]].rstrip("|\x00")
+                              if cit and cit[0] == 34737 and isinstance(ascii_params, str) else None)
         self.epsg = geo.get(3072)
+        self.model_type = geo.get(1024)           # 1 projected, 2 geographic (lon/lat)
+        self.geog_epsg = geo.get(2048)            # 32767 means user-defined: see geodetic_datum
+        self.geodetic_datum = geo.get(2050)
+        self.angular_units = geo.get(2054)        # 9102 degree
+        self.vertical_epsg = geo.get(4096)
         shift = 0.5 * self.cell if geo.get(1025) == 2 else 0.0      # PixelIsPoint: the tiepoint is a cell centre
         self.x0 = x - i * self.cell - shift
         self.y0 = y + j * self.cell + shift
@@ -234,19 +308,38 @@ class Raster:
         if max(self.counts) > MAX_READ:
             raise RasterError(f"{self.source}: a block claims {max(self.counts)} bytes; not a usable TIFF")
 
+    def geokeys_text(self):
+        """Every GeoKey as key=value (value inline, or the tag it points into), for messages."""
+        parts = []
+        for k in sorted(self.geokeys):
+            loc, cnt, val = self.geokeys[k]
+            parts.append(f"{k}={val}" if loc == 0 else f"{k}=<tag {loc}, {cnt} values>")
+        if self.geog_citation:
+            parts.append(f"citation {self.geog_citation!r}")
+        return ", ".join(parts) or "none"
+
+    @property
+    def geographic(self):
+        """True when the GeoKeys say the raster is in longitude/latitude (model type 2); x, y are degrees."""
+        return self.model_type == 2
+
     def describe(self):
-        return (f"{self.width} x {self.height} cells of {self.cell} m, {self.dtype}, "
+        crs = f"geographic EPSG {self.geog_epsg}" if self.geographic else f"EPSG {self.epsg}"
+        unit = "degrees" if self.geographic else "m"
+        return (f"{self.width} x {self.height} cells of {self.cell} {unit}, {self.dtype}, "
                 f"{'tiles ' + str(self.tw) + 'x' + str(self.th) if self.tiled else 'strips of ' + str(self.th) + ' rows'}, "
-                f"compression {self.compression}, predictor {self.predictor}, EPSG {self.epsg}, no-data {self.nodata}; "
+                f"compression {self.compression}, predictor {self.predictor}, {crs}, no-data {self.nodata}; "
                 f"east {self.x0:.1f} to {self.x0 + self.width * self.cell:.1f}, "
                 f"north {self.y0 - self.height * self.cell:.1f} to {self.y0:.1f}")
 
     # ---------------------------------------------------------------- blocks
     def _decode(self, raw, rows, cols):
-        if self.compression in (8, 32946):
-            raw = zlib.decompress(raw)
         b = self.dtype.itemsize
         need = rows * cols * b
+        if self.compression in (8, 32946):
+            raw = zlib.decompress(raw)
+        elif self.compression == 5:
+            raw = lzw_decode(raw, need, self.source)
         if len(raw) < need:
             raise RasterError(f"{self.source}: a block holds {len(raw)} bytes, expected {need}")
         raw = raw[:need]

@@ -24,6 +24,6 @@ let package = Package(
                 swiftSettings: [.swiftLanguageMode(.v6)]),
         .executableTarget(name: "gullfire-pack", dependencies: ["GullfireKit"], swiftSettings: [.swiftLanguageMode(.v6)]),
         .executableTarget(name: "gullfire-render", dependencies: ["GullfireKit"], swiftSettings: [.swiftLanguageMode(.v6)]),
-        .testTarget(name: "GullfireKitTests", dependencies: ["GullfireKit"], swiftSettings: [.swiftLanguageMode(.v6)]),
+        .testTarget(name: "GullfireKitTests", dependencies: ["GullfireKit"], exclude: ["TerrainReferences"], swiftSettings: [.swiftLanguageMode(.v6)]),
     ]
 )

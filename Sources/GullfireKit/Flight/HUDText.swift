@@ -56,6 +56,12 @@ public struct HUDLine: Sendable, Equatable {
 }
 
 public enum HUDText {
+    /// The altitude the HUD's ALT shows, in metres: the flight altitude plus the map's datum offset, so a terrain map reads height
+    /// above sea level (D-0095). `datumOffsetM` is nil for a city and 0 for a generated map: the altitude is then unchanged.
+    public static func displayAltitude(altitude: Double, datumOffsetM: Double?) -> Double {
+        altitude + (datumOffsetM ?? 0)
+    }
+
     /// The top-left block at a HUD level. Off shows only what the mode notice showed (endless, mouse, pick, notice).
     public static func topLines(_ s: HUDTextState, level: HUDLevel) -> [HUDLine] {
         if level == .off {

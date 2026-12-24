@@ -168,3 +168,54 @@ struct SavePlanKeyTests {
         #expect(one.contains("⌘S"))
     }
 }
+
+@Suite("Controller legend names")
+struct PadLegendTests {
+    private static var allEntries: [KeyLegend.Entry] { KeyLegend.groups.flatMap(\.entries) }
+
+    /// With no controller, every row reads exactly as the legend has always drawn it.
+    @Test func rowTextWithoutAPadIsTheOldFormat() {
+        for entry in Self.allEntries {
+            #expect(KeyLegend.rowText(entry, pad: false, idle: false) == "\(entry.key)  \(entry.label)")
+            #expect(KeyLegend.rowText(entry, pad: false, idle: true) == "\(entry.key)  \(entry.label)  (MANUAL ONLY)")
+        }
+    }
+
+    /// With a DualSense exactly the 14 named rows get a bracket; every other row is unchanged.
+    @Test func onlyTheNamedRowsGetABracketWithAPad() {
+        let names = KeyLegend.padNames
+        #expect(names.count == 14)
+        for key in names.keys {
+            #expect(Self.allEntries.contains { $0.key == key }, "\(key) is not a legend row")
+        }
+        for entry in Self.allEntries {
+            let plain = KeyLegend.rowText(entry, pad: false, idle: false)
+            let padded = KeyLegend.rowText(entry, pad: true, idle: false)
+            if let name = names[entry.key] {
+                #expect(padded == "\(plain)  [\(name)]")
+            } else {
+                #expect(padded == plain)
+            }
+        }
+    }
+
+    /// Each action the controller presses is named on a legend row, so the legend shows where each button goes.
+    @Test func everyControllerActionIsNamedOnItsLegendRow() {
+        for (button, action) in PadMapping.actions {
+            let row = Self.allEntries.first { entry in
+                let parts = entry.key.split(separator: " ").map { part -> String in
+                    part == "SPACE" ? "space" : part == "TAB" ? "tab" : part.lowercased()
+                }
+                return parts.contains(action) && KeyLegend.padNames[entry.key] != nil
+            }
+            #expect(row != nil, "\(button) (\(action)) has no named legend row")
+        }
+    }
+
+    @Test func sampleRowsReadAsTheyAreShown() {
+        let space = Self.allEntries.first { $0.key == "SPACE" }
+        #expect(space.map { KeyLegend.rowText($0, pad: true, idle: false) } == "SPACE  CRUISE / MANUAL  [CROSS]")
+        let pitch = Self.allEntries.first { $0.key == "W S" }
+        #expect(pitch.map { KeyLegend.rowText($0, pad: true, idle: true) } == "W S  PITCH  [L STICK]  (MANUAL ONLY)")
+    }
+}

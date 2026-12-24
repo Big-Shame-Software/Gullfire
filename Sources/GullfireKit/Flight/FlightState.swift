@@ -58,6 +58,14 @@ public struct FlightTuning: Sendable, Equatable {
     public var accelLimit = 4.0
     public var floor = 15.0
     public var ceiling = 1500.0
+
+    /// The tuning for a map: the default, with the ceiling from the manifest's `ceilingM` (terrain maps; 1500 m when it has none,
+    /// as every city). Every flight, start and plan on a map takes its tuning from here.
+    public static func forMap(_ manifest: Manifest) -> FlightTuning {
+        var t = FlightTuning()
+        t.ceiling = manifest.ceilingM ?? 1500
+        return t
+    }
     /// Fixed simulation step: 120 Hz.
     public var fixedStep = 1.0 / 120
     /// Avoidance: clearance below the aircraft that counts as blocked, metres.

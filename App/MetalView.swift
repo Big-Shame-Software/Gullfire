@@ -98,8 +98,10 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     /// A plan has been asked for and is still being built.
     private var planPending = false
     private var planCount = 0
-    /// The file name of each route in `routes` (scenic, river), for GULLFIRE_ROUTE.
+    /// The file name of each route in `routes` (scenic, river; a Country map's valley-N), for GULLFIRE_ROUTE.
     private var routeKeys: [String] = []
+    /// The display name of each of a Country map's routes, by key (the manifest's `routes`). Empty for a Town.
+    private var routeNames: [String: String] = [:]
     private var pilot: Pilot
     private var autopilotHint: Int?
     /// The height the autopilot flies above (or below) the route, in metres: T raises it, V lowers it. Reset on a route change.
@@ -116,7 +118,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     private var endless: EndlessFlight?
     private var endlessRoute: Route?
     private var endlessPlan: RoutePlan?
-    private var endlessPending: (route: Route, plan: RoutePlan, label: String)?
+    private var endlessPending: (route: Route, plan: RoutePlan, label: String, chained: Bool)?
     private var endlessLabel = ""
     private var swapTrigger = SwapTrigger(swapIndex: 0, count: 1)
     private var buildingNext = false
@@ -253,9 +255,10 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         // GULLFIRE_DRAW_DISTANCE=metres overrides it (0 turns it off).
         let extent = city.manifest.extentM
         let areaKm2 = (extent.maxEast - extent.minEast) * (extent.maxNorth - extent.minNorth) / 1e6
-        renderer.drawDistance = DrawDistancePolicy.distance(
-            areaKm2: areaKm2, segments: city.manifest.segmentCount,
-            override: ProcessInfo.processInfo.environment["GULLFIRE_DRAW_DISTANCE"].flatMap(Float.init))
+        let drawOverride = ProcessInfo.processInfo.environment["GULLFIRE_DRAW_DISTANCE"].flatMap(Float.init)
+        renderer.drawDistance = city.isTerrain
+            ? DrawDistancePolicy.terrainDistance(segments: city.manifest.segmentCount, override: drawOverride)
+            : DrawDistancePolicy.distance(areaKm2: areaKm2, segments: city.manifest.segmentCount, override: drawOverride)
         #if DEBUG
         // Capture build: GULLFIRE_SEGMENT_BUDGET=thousands of segments in view (an option under test).
         renderer.segmentBudget = ProcessInfo.processInfo.environment["GULLFIRE_SEGMENT_BUDGET"].flatMap(Int.init).map { $0 * 1000 }
@@ -274,11 +277,16 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         frame = LocalFrame(lon0: city.manifest.origin.lon, lat0: city.manifest.origin.lat)
         // The routes come from the package. Without them the app flies manually only.
         let dir = city.directory.appendingPathComponent("routes", isDirectory: true)
-        // Scenic and River, in the order C cycles them (CityCatalog.routeKeys). Any street-N.json beside them is not loaded.
-        let loaded = ["scenic", "river"].compactMap { key in (try? Route.load(dir.appendingPathComponent("\(key).json"))).map { (key, $0.preparedIfStreet(obstacles: city)) } }
+        // Scenic and River, in the order C cycles them (CityCatalog.routeKeys). A Country map lists its routes in its manifest
+        // (TM4), in that order, with their names. Any street-N.json beside them is not loaded.
+        let manifestRoutes = city.isTerrain ? (city.manifest.routes ?? []) : []
+        routeNames = Dictionary(manifestRoutes.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let fileKeys = city.isTerrain ? manifestRoutes.map(\.key) : ["scenic", "river"]
+        let loaded = fileKeys.compactMap { key in (try? Route.load(dir.appendingPathComponent("\(key).json"))).map { (key, $0.preparedIfStreet(obstacles: city)) } }
         routes = loaded.map { $0.1 }
         routeKeys = loaded.map { $0.0 }
-        var flightTuning = FlightTuning()
+        // The map's own tuning: its ceiling comes from the manifest (`ceilingM`; 1500 m for a city).
+        var flightTuning = FlightTuning.forMap(city.manifest)
         if let f = ProcessInfo.processInfo.environment["GULLFIRE_FLOOR"].flatMap(Double.init), f >= 5 {
             flightTuning.floor = f
             flightTuning.clearance = f
@@ -306,14 +314,26 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         let startRoute = routes.indices.contains(routeIndex) ? routes[routeIndex] : nil
         let first = startRoute?.samples.first
         let second = startRoute.flatMap { $0.samples.count > 1 ? $0.samples[1] : nil }
-        let start: FlightState
+        var start: FlightState
         if let a = first, let b = second {
             start = FlightState(east: a.east, north: a.north, altitude: a.altitude,
                                 heading: atan2(b.east - a.east, b.north - a.north), speed: a.speed)
+        } else if city.isTerrain {
+            // A Country map with no route: the safe start over the map's centre, in hand flying (TM3).
+            start = FlightStart.countryDefault(package: city, tuning: flightTuning)
+            pilot = Pilot(mode: .manual)
         } else {
             // No routes: start over the package origin, whichever city this is.
             start = FlightState(east: 0, north: 0, altitude: 350, heading: 0,
                                 speed: 85 * FlightTuning.knotsToMetresPerSecond)
+        }
+        // The start screen's spot (F1b): the aircraft starts there, at the spot's altitude, facing the chosen heading; `begin`
+        // then builds the first leg from it. A spot this map now refuses is ignored and the flight starts as without one.
+        if let spot = request?.spot, case .success(let checked) = spot.check(obstacles: city, extent: city.manifest.extentM, tuning: flightTuning) {
+            startSpot = checked
+            start = checked.state
+        } else if request?.spot != nil {
+            model.timing.checkpoint("start spot refused by this map: the flight starts without it")
         }
         #if DEBUG
         // Capture build: GULLFIRE_START=e,n,altM,headingDeg puts the aircraft there, in manual flight with cruise off (north
@@ -328,7 +348,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
                 // With GULLFIRE_START only: GULLFIRE_THROTTLE=0...1 sets the manual throttle (0.5, 85 kn, is the usual; 1 is full speed, 140 kn) (B1 clips).
                 if let th = ProcessInfo.processInfo.environment["GULLFIRE_THROTTLE"].flatMap(Double.init) {
                     input.throttle = min(max(th, 0), 1)
-                    begin.speed = FlightTuning().speedMin + input.throttle * FlightTuning().speedRange
+                    begin.speed = flightTuning.speedMin + input.throttle * flightTuning.speedRange
                 }
             }
         }
@@ -420,8 +440,10 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     }
 
     /// Space: toggle cruise and manual. Manual to cruise blends over 3 s.
-    func toggleCruise() {
-        guard !routes.isEmpty else { return }
+    func toggleCruise(planBeingFlown: Bool = false) {
+        // A Country map has no routes: it may cruise while a plan flies (it ends by circling), and leave cruise any time.
+        guard PlanPolicy.canCruise(isTerrain: city.isTerrain, hasRoutes: !routes.isEmpty,
+                                   planActive: planBeingFlown || planned != nil || planPending, inCruise: pilot.mode == .auto) else { return }
         manualAltTarget = nil
         pilot.toggle()
         // Leaving cruise for the hand ends a plan: it is not resumed when cruise comes back.
@@ -453,6 +475,8 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     /// while the last one is flown. Off, it goes back to the package's routes.
     func toggleEndless() {
         if endless != nil { endlessOff(); return }
+        // Endless flies the streets (`streets.json`: a Town's streets, a Country map's valley and contour stretches). Covers U, the
+        // script's u and the start wait's fallback.
         if let text = streetNotice(missing: "ENDLESS: NO STREET GRAPH IN THIS PACKAGE") {
             showNotice(text)
             return
@@ -502,17 +526,23 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         guard !buildingNext else { return }
         buildingNext = true
         let generation = endlessGeneration
+        let terrain = city.isTerrain
         Task { [weak self] in
-            let made = await Task.detached(priority: .userInitiated) { () -> (flight: EndlessFlight, route: Route?, plan: RoutePlan?, label: String) in
+            let made = await Task.detached(priority: .userInitiated) { () -> (flight: EndlessFlight, route: Route?, plan: RoutePlan?, label: String, chained: Bool) in
                 var next = flight
-                let loop: (route: Route, plan: RoutePlan)?
+                let loop: (route: Route, plan: RoutePlan, chained: Bool)?
                 if let plan {
-                    loop = next.nextLoop(after: plan)
+                    if terrain {
+                        // Country maps: when no loop can be chained, a fresh one elsewhere, entered from where the aircraft is.
+                        loop = next.nextLoopOrFresh(after: plan)
+                    } else {
+                        loop = next.nextLoop(after: plan).map { ($0.route, $0.plan, true) }
+                    }
                 } else {
-                    loop = next.nextLoop()
+                    loop = next.nextLoop().map { ($0.route, $0.plan, true) }
                 }
-                guard let loop else { return (next, nil, nil, "") }
-                return (next, loop.route, loop.plan, EndlessFlight.label(for: loop.plan))
+                guard let loop else { return (next, nil, nil, "", true) }
+                return (next, loop.route, loop.plan, EndlessFlight.label(for: loop.plan), loop.chained)
             }.value
             self?.loopBuilt(made, generation: generation)
         }
@@ -526,7 +556,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
 
     /// A build has finished. The first loop becomes the route flown at once and arms the swap trigger; the next one, chained
     /// from it, waits in `endlessPending` for the swap point.
-    private func loopBuilt(_ made: (flight: EndlessFlight, route: Route?, plan: RoutePlan?, label: String), generation: Int) {
+    private func loopBuilt(_ made: (flight: EndlessFlight, route: Route?, plan: RoutePlan?, label: String, chained: Bool), generation: Int) {
         guard generation == endlessGeneration else { return }
         buildingNext = false
         guard endless != nil else { return }
@@ -553,7 +583,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             _ = nearRoofCache(for: route)
             buildNextLoop()
         } else {
-            endlessPending = (route: route, plan: plan, label: made.label)
+            endlessPending = (route: route, plan: plan, label: made.label, chained: made.chained)
             _ = nearRoofCache(for: route)
         }
     }
@@ -716,10 +746,307 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
                 self.endlessWhenStreetsLoad = false
                 self.toggleEndless()
             }
+            // An endless start whose wait reached its limit first (D-0091): the first loop starts now, as U starts it, unless
+            // the pilot has chosen anything since.
+            if let generationThen = self.startEndlessAfterStreets {
+                self.startEndlessAfterStreets = nil
+                if self.endless == nil, self.planGeneration == generationThen { self.toggleEndless() }
+            }
+            // An endless start from the start spot (F1b): its first leg is built now, or the map has no streets.
+            if self.startEndlessWhenStreetsLoad {
+                self.startEndlessWhenStreetsLoad = false
+                if self.endless != nil {
+                    // The pilot started endless flight (U) while the streets were read: theirs stands, no start leg.
+                    self.startHold = false
+                    self.startWait = nil
+                    if self.model.notice?.hasPrefix("START: READING THE STREETS") == true { self.model.notice = nil; self.model.noticeUntil = 0 }
+                } else if case .ready(let graph) = made, let flight = EndlessFlight(city: self.city, seed: Self.newEndlessSeed(), graph: graph) {
+                    self.buildStartLeg(.endless(flight))
+                } else {
+                    self.startHold = false
+                    self.startWait = nil
+                    if self.model.notice?.hasPrefix("START: READING THE STREETS") == true { self.model.notice = nil; self.model.noticeUntil = 0 }
+                    self.toggleEndless()
+                }
+            }
         }
     }
     /// Set by `begin` when the start screen chose Endless spiral while the street graph was still loading.
     private var endlessWhenStreetsLoad = false
+
+    // MARK: The start spot (F1b, D-0088, D-0090)
+
+    /// The start screen's spot, checked against this map when the flight was made; nil with no spot (or one the map refuses).
+    private var startSpot: FlightStart?
+    /// The first leg from the spot is being built: the aircraft waits at the spot (the simulation is not advanced; not a pause).
+    private var startHold = false
+    /// The newest start leg asked for; an older build is dropped.
+    private var startLegGeneration = 0
+    /// The wait at the spot (D-0091): its counter in the notice, and its limit, after which the flight leaves the spot under
+    /// cruise. Nil when nothing holds the aircraft (point-and-loop never holds).
+    private var startWait: StartWait?
+    /// `planGeneration` when the wait began: a change means the pilot chose something else meanwhile.
+    private var startWaitPlanGeneration = 0
+    /// The route a route start was planned to: cruise joins it if the limit is reached.
+    private var startWaitRoute: Int?
+    /// An endless start whose wait ended before the streets were read: `planGeneration` then. The first loop starts when they are
+    /// read only if it is unchanged and endless is not already on (the pilot chose nothing since).
+    private var startEndlessAfterStreets: Int?
+    /// The wait's limit: `StartWait.limitSeconds`, or GULLFIRE_START_LIMIT (seconds) in a DEBUG build, to show each fallback.
+    private static var startWaitLimit: Double {
+        #if DEBUG
+        if let text = ProcessInfo.processInfo.environment["GULLFIRE_START_LIMIT"], let value = Double(text), value >= 0 { return value }
+        #endif
+        return StartWait.limitSeconds
+    }
+    /// The plan route flown now is a start leg (no plan of its own): its notices say START.
+    private var startLegActive = false
+    /// An endless start: at J1 the loop takes over, as endless flight (`enterEndless`).
+    private var startEndlessTarget: (flight: EndlessFlight, route: Route, plan: RoutePlan, label: String)?
+    /// Set by `begin` for an endless start while the street graph is still loading.
+    private var startEndlessWhenStreetsLoad = false
+
+    private enum StartLegKind: Sendable {
+        case route(Int)
+        case plan(SavedPlan, joinIndices: [Int])
+        case endless(EndlessFlight)
+    }
+
+    private enum StartLegMade: Sendable {
+        case route(FlightStart.FirstLeg, joinIndex: Int)
+        case plan(FlightStart.FirstLeg, SavedPlan, joinIndices: [Int])
+        case endless(FlightStart.FirstLeg, flight: EndlessFlight, route: Route, plan: RoutePlan, label: String)
+        case noLoop
+    }
+
+    /// Builds the first leg from the start spot off the main thread (F1a's `FlightStart`), with the aircraft held at the spot
+    /// meanwhile (`hold`; point-and-loop is already paused under the full map).
+    private func buildStartLeg(_ kind: StartLegKind, hold: Bool = true) {
+        guard let start = startSpot else { return }
+        startLegGeneration += 1
+        let generation = startLegGeneration, planGenerationThen = planGeneration
+        if hold {
+            startHold = true
+            // While held, a notice says why the aircraft waits, counting the seconds, and the wait has a limit (D-0091).
+            // Point-and-loop keeps its own instruction instead. A street read that turns into planning keeps its clock.
+            let target: StartWait.Target
+            switch kind {
+            case .route(let i): target = .route(name: routeTitle(i)); startWaitRoute = i
+            case .plan(let plan, _): target = .plan(name: plan.name)
+            case .endless: target = .endless
+            }
+            let wait: StartWait
+            if let reading = startWait, !reading.isOver, reading.target == .streets {
+                wait = reading.continued(as: target, generation: generation)
+            } else {
+                // Before the first frame the clock starts at the first frame (`frameNow` is the clock the wait is ticked on).
+                wait = StartWait(target: target, began: frameNow, generation: generation, limit: Self.startWaitLimit)
+                startWaitPlanGeneration = planGeneration
+            }
+            startWait = wait
+            showNotice(wait.notice(at: noticeClock), seconds: 600)
+        }
+        let city = self.city, tuning = self.tuning, routes = self.routes
+        let extent = city.manifest.extentM
+        Task { [weak self] in
+            #if DEBUG
+            // GULLFIRE_START_BUILD_DELAY=<s>: a slow build, to show the wait's limit and a late leg being dropped (D-0091).
+            if let delay = ProcessInfo.processInfo.environment["GULLFIRE_START_BUILD_DELAY"].flatMap(Double.init), delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            #endif
+            let made = await Task.detached(priority: .userInitiated) { () -> StartLegMade in
+                // The legs are cached for this build: the start's raise rebuilds the leg from a higher state (FirstLeg).
+                let direct = FlightStart.directLegs(obstacles: city, extent: extent, tuning: tuning)
+                var cache: [PlannedFlight.LegKey: Result<PlannedFlight.Leg, PlannedFlight.PlanFailure>] = [:]
+                func legFor(_ r: PlannedFlight.LegRequest) -> Result<PlannedFlight.Leg, PlannedFlight.PlanFailure> {
+                    if let hit = cache[r.key] { return hit }
+                    let made = direct(r)
+                    cache[r.key] = made
+                    return made
+                }
+                switch kind {
+                case .route(let i):
+                    return .route(start.toRoute([routes[i]], obstacles: city, extent: extent, tuning: tuning, legFor: legFor), joinIndex: i)
+                case .plan(let plan, let joinIndices):
+                    let leg = start.plan(points: plan.points, loop: plan.loop, obstacles: city, joinRoutes: joinIndices.map { routes[$0] },
+                                         extent: extent, tuning: tuning, legFor: legFor)
+                    return .plan(leg, plan, joinIndices: joinIndices)
+                case .endless(var flight):
+                    guard let made = start.toEndless(&flight, obstacles: city, extent: extent, tuning: tuning, legFor: legFor) else { return .noLoop }
+                    return .endless(made.leg, flight: flight, route: made.route, plan: made.plan, label: EndlessFlight.label(for: made.plan))
+                }
+            }.value
+            self?.startLegBuilt(made, generation: generation, planGeneration: planGenerationThen)
+        }
+    }
+
+    /// The first leg is built. It is flown only if nothing else has taken over meanwhile (a route, a plan, U) and the aircraft is
+    /// still where the leg starts (paused: held, or under the full map); the aircraft is then put at the leg's own start
+    /// (`FirstLeg.state`, which may be higher than the spot's altitude rule). The hold ends either way.
+    private func startLegBuilt(_ made: StartLegMade, generation: Int, planGeneration planGenerationThen: Int) {
+        guard generation == startLegGeneration else {
+            #if DEBUG
+            planLog("start leg built after its wait ended or for an older start: dropped")
+            #endif
+            return
+        }
+        // A wait past its limit bumped the generation, so its leg never gets here; a held leg is taken by its wait.
+        if var wait = startWait {
+            guard wait.takes(generation: generation) else { return }
+            #if DEBUG
+            planLog(String(format: "start wait: leg taken after %.1f s", noticeClock - (wait.began ?? noticeClock)))
+            #endif
+            startWait = nil
+        }
+        let held = startHold
+        startHold = false
+        if model.notice?.hasPrefix("START: PLANNING") == true || model.notice?.hasPrefix("START: READING THE STREETS") == true { model.notice = nil; model.noticeUntil = 0 }
+        // Dropped when anything took over meanwhile: C, U or a plan ended plans (`planGeneration`), or points were clicked under
+        // the full map (point-and-loop: `flightPlan`, a build pending), or the aircraft has moved from the spot (it is held, or
+        // paused under the full map, until then).
+        guard planGeneration == planGenerationThen, flightPlan == nil, !planPending, held || simulation.paused else {
+            #if DEBUG
+            planLog("start leg built, but something else took over: dropped")
+            #endif
+            return
+        }
+        /// The aircraft goes to the leg's own start; a pause the pilot or the map set stays as it was.
+        func restart(at state: FlightState) {
+            let paused = simulation.paused
+            simulation = Simulation(start: state, tuning: tuning)
+            simulation.paused = paused
+        }
+        switch made {
+        case .route(let leg, let i):
+            restart(at: leg.state)
+            applyStartLeg(leg.built, joinIndex: i, endless: nil)
+        case .plan(let leg, let plan, let joinIndices):
+            restart(at: leg.state)
+            applyBuilt(leg.built, plan: plan.flightPlan, draft: true, fresh: true, joinIndices: joinIndices)
+        case .endless(let leg, let flight, let route, let plan, let label):
+            restart(at: leg.state)
+            applyStartLeg(leg.built, joinIndex: nil, endless: leg.built.join != nil ? (flight, route, plan, label) : nil)
+        case .noLoop:
+            showNotice("ENDLESS: NO LOOP FOUND")
+        }
+        #if DEBUG
+        planLog(String(format: "start leg flown from %.0f, %.0f at %.0f m", simulation.current.east, simulation.current.north, simulation.current.altitude))
+        #endif
+    }
+
+    /// Each frame while the aircraft waits at the spot (D-0091): the notice's counter goes up once a second, and at the limit the
+    /// leg is abandoned (a later result is dropped: the generation moves on) and the flight leaves the spot under cruise. A pilot
+    /// who chose something else meanwhile (C, a plan, U) ends the wait with no fallback.
+    private func tickStartWait(now: Double) {
+        guard var wait = startWait else { return }
+        let tookOver = planGeneration != startWaitPlanGeneration || flightPlan != nil || planPending || endless != nil
+        let tick = wait.tick(now: now, tookOver: tookOver)
+        startWait = wait
+        switch tick {
+        case .waiting(let text):
+            // Only the wait's own notice is counted on; another notice shown meanwhile is left to run its time.
+            if model.notice != text, model.notice == nil || model.notice?.hasPrefix(wait.noticeBase) == true {
+                model.notice = text
+                model.noticeUntil = now + 600
+            }
+        case .over:
+            startWait = nil
+        case .tookOver:
+            endStartWait()
+        case .limitReached(let fallback):
+            endStartWait()
+            #if DEBUG
+            planLog(String(format: "start wait: limit reached after %.1f s (%@): leaving the spot under cruise",
+                           now - (wait.began ?? now), "\(fallback)"))
+            #endif
+            switch fallback {
+            case .joinChosenRoute, .joinNearestRoute:
+                // The older join, as a plan with no way back takes it (`leavePlan`).
+                guard !routes.isEmpty else { return }
+                leavePlan(at: simulation.current, notice: "START", noWayBack: true,
+                          route: fallback == .joinChosenRoute ? startWaitRoute : nil)
+                showNotice(wait.limitNotice(joining: routeTitle(routeIndex)))
+            case .startEndless:
+                switch streetState {
+                case .ready:
+                    toggleEndless()
+                    if endless != nil { showNotice(wait.limitNotice(joining: "")) }
+                case .notLoaded, .loading:
+                    // Cruise leaves the spot the older way meanwhile (`leavePlan`: the nearest route, climbing out first if
+                    // needed), and the first loop starts once the streets are read, unless the pilot has chosen anything since.
+                    if !routes.isEmpty { leavePlan(at: simulation.current, notice: "START", noWayBack: true) }
+                    startEndlessAfterStreets = planGeneration
+                    showNotice(wait.limitNotice(joining: ""))
+                case .none:
+                    toggleEndless()   // says the map has no street graph
+                }
+            }
+        }
+    }
+
+    /// The wait at the spot ends with no leg: the build under way is dropped when it comes in, and the aircraft is free.
+    private func endStartWait() {
+        startLegGeneration += 1
+        startHold = false
+        startEndlessWhenStreetsLoad = false
+        startWait = nil
+        startWaitRoute = nil
+        if model.notice?.hasPrefix("START: PLANNING") == true || model.notice?.hasPrefix("START: READING THE STREETS") == true {
+            model.notice = nil
+            model.noticeUntil = 0
+        }
+    }
+
+    /// A start leg becomes the flown route, as a plan's way back is (`planStep`'s stages), with no plan of its own: to the route
+    /// at `joinIndex`, or to an endless loop (`endless`), or circling when no join could be built.
+    private func applyStartLeg(_ built: PlannedFlight.Built, joinIndex: Int?, endless target: (flight: EndlessFlight, route: Route, plan: RoutePlan, label: String)?) {
+        takeOver()
+        endPlan()
+        planNoWayBack = built.noWayBack
+        planJoin = joinIndex.flatMap { i in built.join.map { ($0, i) } } ?? (target != nil ? built.join.map { ($0, routeIndex) } : nil)
+        planCircling = built.circling
+        planStage = .plan
+        startEndlessTarget = target
+        startLegActive = true
+        guard let route = built.route else {
+            startLegActive = false
+            startEndlessTarget = nil
+            leavePlan(at: simulation.current, noWayBack: true)
+            return
+        }
+        planned = route
+        autopilotHint = 0
+        handBack = nil   // the start is above the roofs by construction
+        prefetchNearRoofs()
+    }
+
+    /// J1 of an endless start: the loop takes over as endless flight, flown from its own sample there (no hand-back), and the
+    /// next loop is built from it, as U's first loop is.
+    private func enterEndless(_ target: (flight: EndlessFlight, route: Route, plan: RoutePlan, label: String), at sample: Int) {
+        endless = target.flight
+        endlessGeneration += 1
+        buildingNext = false
+        endlessRoute = target.route
+        endlessPlan = target.plan
+        endlessLabel = target.label
+        endlessPending = nil
+        endlessCount = 1
+        swapTrigger = SwapTrigger(swapIndex: EndlessFlight.swapIndex(route: target.route, plan: target.plan), count: target.route.count)
+        autopilotHint = sample
+        heightOffset = 0
+        handBack = nil
+        entryPending = false
+        entryClock = nil
+        _ = nearRoofCache(for: target.route)
+        buildNextLoop()
+    }
+
+    /// The name the way back's notices use: the route joined, or the endless loop of an endless start.
+    private func wayBackName(_ join: (plan: PlannedFlight.JoinPlan, route: Int)) -> String {
+        if startEndlessTarget != nil { return "THE ENDLESS LOOP" }
+        return routes.indices.contains(join.route) ? routeTitle(join.route).uppercased() : "THE ROUTE"
+    }
 
     /// The notice for U while the graph is not ready: nil when it is ready, the loading line while it loads,
     /// else `missing` (the package has no street graph).
@@ -812,12 +1139,32 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         return routeKeys[routeIndex]
     }
 
+    /// The name route `index` shows: the manifest's name on a Country map (its valley routes), else the route file's own name
+    /// (Scenic, River; the same as `StartScreen.routeName` gives for those keys). The start screen reads the same manifest names.
+    private func routeTitle(_ index: Int) -> String {
+        guard routes.indices.contains(index) else { return "" }
+        guard routeKeys.indices.contains(index), let name = routeNames[routeKeys[index]] else { return routes[index].name }
+        return name
+    }
+
+    /// The route list's rows: every route with its loop length, named as `routeTitle` names it.
+    private func routeListItems() -> [RouteList.Item] {
+        routes.indices.map { RouteList.Item(name: routeTitle($0), lengthKm: routes[$0].length / 1000) }
+    }
+
     // MARK: Starting what the start screen chose (S1a, D-0077)
 
     /// Called once, right after the renderer is created, with the start screen's request. The route was already chosen in `init`
     /// (the aircraft starts on it); this starts the rest: the pilot at start (routes only), a saved plan, hand flying, endless
     /// flight, or the full map for point-and-loop.
     func begin(_ request: StartRequest) {
+        if startSpot != nil {
+            beginFromSpot(request)
+            #if DEBUG
+            planLog("start screen: \(request.mode.rawValue) \(request.activity) pilot \(request.settings.pilot.rawValue) from the start spot")
+            #endif
+            return
+        }
         switch request.activity {
         case .route:
             if request.settings.pilot == .manual, pilot.mode == .auto { toggleCruise() }
@@ -844,11 +1191,51 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         #endif
     }
 
+    /// `begin` with a start spot (F1b, D-0090): the aircraft is at the spot already (`init`). Free pilot, and a route with Pilot set
+    /// to Manual, fly by hand from it. A route, a saved plan and endless fly a planned first leg from it (F1a), built while the
+    /// aircraft waits there. Point-and-loop opens the full map, paused at the spot, with a leg to the route ready for a flight
+    /// left without points.
+    private func beginFromSpot(_ request: StartRequest) {
+        switch request.activity {
+        case .route:
+            if request.settings.pilot == .manual {
+                if pilot.mode == .auto { toggleCruise() }
+            } else if routes.indices.contains(routeIndex) {
+                buildStartLeg(.route(routeIndex))
+            }
+        case .savedPlan(let plan):
+            loopSwitch = plan.loop
+            buildStartLeg(.plan(plan, joinIndices: joinRouteIndices()))
+        case .freePilot:
+            if pilot.mode == .auto { toggleCruise() }
+        case .endless:
+            switch streetState {
+            case .ready(let graph):
+                if let flight = EndlessFlight(city: city, seed: Self.newEndlessSeed(), graph: graph) { buildStartLeg(.endless(flight)) } else { toggleEndless() }
+            case .none:
+                toggleEndless()   // says the map has no street graph
+            case .notLoaded, .loading:
+                startEndlessWhenStreetsLoad = true
+                startHold = true
+                let wait = StartWait(target: .streets, began: frameNow, generation: startLegGeneration, limit: Self.startWaitLimit)
+                startWait = wait
+                startWaitPlanGeneration = planGeneration
+                showNotice(wait.notice(at: noticeClock), seconds: 600)
+            }
+        case .pointAndLoop:
+            if !renderer.mapMode.isOn { renderer.mapMode = .whole }
+            setMapSize(.full)
+            showNotice("SHIFT-CLICK THE MAP TO ADD POINTS · ESC TO FLY", seconds: 8)
+            if routes.indices.contains(routeIndex) { buildStartLeg(.route(routeIndex), hold: false) }
+        }
+    }
+
     /// C: switch between Scenic and River. The autopilot searches the whole route once. C also leaves endless flight.
     func cycleRoute() {
         guard !consoleOver else { return }   // the start screen is over the flight (S1b): it stays as it was
         guard routes.count > 1 || planned != nil || planPending else { return }
-        selectRoute((routeIndex + 1) % routes.count)
+        guard let next = PlanPolicy.nextRoute(after: routeIndex, count: routes.count) else { return }
+        selectRoute(next)
     }
 
     /// Flies the route at `index` (its place in `routes`): leaves endless flight, as C does, then resets the height and
@@ -890,7 +1277,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     /// plan); in the letterbox, nothing. Always a point, whatever street is under it. Returns what it chose, for the script log.
     @discardableResult
     private func handleCornerClick(at pixel: CGPoint, geometry: (projection: CornerMapProjection, rect: CGRect, scale: Double)) -> String {
-        guard !routes.isEmpty else { return "no routes" }
+        guard PlanPolicy.acceptsMapClicks(isTerrain: city.isTerrain, hasRoutes: !routes.isEmpty) else { return "no routes" }
         guard let ground = geometry.projection.ground(at: pixel) else { return "letterbox" }
         flyToPoint(ground)
         return String(format: "point %.0f %.0f", ground.x, ground.y)
@@ -900,7 +1287,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     /// the point is within 20 m of the last one.
     @discardableResult
     private func handleCornerShiftClick(at pixel: CGPoint, geometry: (projection: CornerMapProjection, rect: CGRect, scale: Double)) -> String {
-        guard !routes.isEmpty else { return "no routes" }
+        guard PlanPolicy.acceptsMapClicks(isTerrain: city.isTerrain, hasRoutes: !routes.isEmpty) else { return "no routes" }
         guard let ground = geometry.projection.ground(at: pixel) else { return "letterbox" }
         let isNew = flightPlan == nil
         var plan = flightPlan ?? FlightPlan(loop: loopSwitch)
@@ -1190,9 +1577,12 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
 
     /// A built plan takes over: an endless flight's next loop is void.
     private func takeOver() {
+        // A plan built over a start leg is a plan: its notices are a plan's again (applyStartLeg sets the flag after this).
+        startLegActive = false
+        startEndlessTarget = nil
         endlessGeneration += 1
         if endless != nil { endlessOff() }
-        if pilot.mode == .manual { toggleCruise() }
+        if pilot.mode == .manual { toggleCruise(planBeingFlown: true) }
         autopilotHint = nil
         heightOffset = 0
         entryPending = false
@@ -1223,6 +1613,8 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         planCircling = nil
         planNoWayBack = false
         planStage = .plan
+        startLegActive = false
+        startEndlessTarget = nil
         clearPlanProgress()
     }
 
@@ -1274,6 +1666,16 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             handBack = nil
             return
         }
+        if let join = planJoin, let target = startEndlessTarget {
+            // J1 of an endless start: the loop takes over as endless flight.
+            endPlan()
+            enterEndless(target, at: join.plan.j1Sample)
+            prefetchNearRoofs()
+            #if DEBUG
+            planLog("start leg: J1 reached, the endless loop takes over")
+            #endif
+            return
+        }
         if let join = planJoin {
             // J1: the route takes over directly, flown from its own sample there (no hand-back). The plan leaves the map, unless it
             // stopped: that one stays, with the reason, as C4a has it.
@@ -1309,29 +1711,39 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         if let plan = flightPlan {
             if let stop = planStop, stop.leg >= 0 { trackNext(stop.leg) } else if planStop == nil { trackNext(plan.points.count) }
         }
+        let lead = startLegActive ? "START" : "PLAN FLOWN"
         if let join = planJoin {
             planStage = .joining
-            let name = routes[join.route].name.uppercased()
-            showNotice(planStop != nil ? planStopText() : "PLAN FLOWN: JOINING \(name)")
+            let name = wayBackName(join)
+            showNotice(planStop != nil ? planStopText() : (startLegActive ? "START: FLYING TO \(name)" : "\(lead): JOINING \(name)"))
         } else {
             planStage = .circling
-            showNotice(planStop != nil ? planStopText() : "PLAN FLOWN: CIRCLING — CHOOSE A ROUTE OR PLAN")
+            showNotice(planStop != nil ? planStopText() : "\(lead): CIRCLING — CHOOSE A ROUTE OR PLAN")
         }
         #if DEBUG
-        planLog(planJoin != nil ? "plan way back begins: joining \(routes[planJoin!.route].name)" : "plan way back begins: circling")
+        planLog(planJoin != nil ? "plan way back begins: joining \(wayBackName(planJoin!))" : "plan way back begins: circling")
         #endif
     }
 
     /// The plan is over with no planned way back (the plan was cleared, or none could be built): cruise takes the nearest of the
     /// routes, as C does, climbing out first when the aircraft is below the roofs. A plan that has stopped stays on the map, with
     /// the reason in the notice; `notice` is the start of the notice for a plan that is ended (the default is "PLAN FLOWN").
-    private func leavePlan(at s: FlightState, notice: String? = nil, noWayBack: Bool = false) {
+    private func leavePlan(at s: FlightState, notice: String? = nil, noWayBack: Bool = false, route chosen: Int? = nil) {
         let keep = planStop != nil && flightPlan != nil && notice == nil
         if keep { releasePlanRoute() } else { endPlan() }
-        // Simple stays on Scenic (it has no C and no River), so it takes Scenic; Advanced takes the nearest route.
+        // Simple stays on Scenic (it has no C and no River), so it takes Scenic; Advanced takes the nearest route. A start that
+        // ran out of time (D-0091) names the route it was planned to instead (`chosen`).
         let indices = joinRouteIndices()
-        guard let nearest = indices.count == 1 ? indices.first
-                : PlannedFlight.nearestRoute(east: s.east, north: s.north, routes: routes) else { return }
+        guard let nearest = chosen.flatMap({ routes.indices.contains($0) ? $0 : nil }) ?? (indices.count == 1 ? indices.first
+                : PlannedFlight.nearestRoute(east: s.east, north: s.north, routes: routes)) else {
+            // No routes (a Country map): there is nothing to join, so cruise has nothing to fly and the pilot has the aircraft.
+            if routes.isEmpty, pilot.mode == .auto {
+                pilot.toggle()
+                handBack = nil
+                showNotice(keep ? planStopText() : "\(notice ?? "PLAN FLOWN"): HAND FLYING")
+            }
+            return
+        }
         routeIndex = nearest
         autopilotHint = nil
         heightOffset = 0
@@ -1339,7 +1751,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         entryPending = false
         entryClock = nil
         prefetchNearRoofs()
-        let name = routes[nearest].name.uppercased()
+        let name = routeTitle(nearest).uppercased()
         if keep {
             showNotice(planStopText() + (noWayBack ? " · NO WAY BACK" : ""))
         } else {
@@ -1387,8 +1799,8 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     /// `Item.index` is `routes.count` plus its place in `savedPlans`, so no two items share an index.
     private func pickerItems() -> [RoutePicker.Item] {
         savedPlans = planStore.list()
-        let routeItems = routes.enumerated().map { offset, route in
-            RoutePicker.Item(name: route.name, lengthKm: route.length / 1000, section: RoutePicker.header, index: offset)
+        let routeItems = routes.indices.map { offset in
+            RoutePicker.Item(name: routeTitle(offset), lengthKm: routes[offset].length / 1000, section: RoutePicker.header, index: offset)
         }
         let planItems = savedPlans.enumerated().map { offset, plan in
             RoutePicker.Item(name: plan.name, lengthKm: plan.pathLengthKm, section: RoutePicker.plansSection, index: routes.count + offset)
@@ -1644,7 +2056,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
     /// The route list (D1): every route with its loop length, shown for 4 s after the press, and announced to VoiceOver.
     private func showRouteList() {
         let now = CACurrentMediaTime()
-        var list = model.routeList ?? RouteList(items: routes.map { RouteList.Item(name: $0.name, lengthKm: $0.length / 1000) })
+        var list = model.routeList ?? RouteList(items: routeListItems())
         list.show(current: routeIndex, at: now, inManual: pilot.mode == .manual)
         model.routeList = list
         if let window = NSApp.keyWindow {
@@ -1678,7 +2090,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         guard RouteList.launchHintDue(fullScreenSettled: fullScreenSettled, goesFullScreen: Self.launchGoesFullScreen,
                                       secondsSinceFirstFrame: now - firstFrameAt) else { return }
         launchHintPending = false
-        var list = model.routeList ?? RouteList(items: routes.map { RouteList.Item(name: $0.name, lengthKm: $0.length / 1000) })
+        var list = model.routeList ?? RouteList(items: routeListItems())
         var shownAt = now
         #if DEBUG
         // D8: the Debug capture keeps the hint up, so it can be checked by eye in a capture.
@@ -1701,14 +2113,14 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             if pilot.blend < 1 { return "MANUAL → AUTO" }
             if let plan = flightPlan, planned != nil {
                 switch planStage {
-                case .joining: if let join = planJoin { return "FLIGHT MODE CRUISE — JOINING \(routes[join.route].name.uppercased())" }
+                case .joining: if let join = planJoin { return "FLIGHT MODE CRUISE — JOINING \(wayBackName(join))" }
                 case .circling: return "FLIGHT MODE CRUISE — CIRCLING"
                 case .plan: break
                 }
                 let n = plan.points.count
                 return "FLIGHT MODE CRUISE — PLAN \(min(plan.next + 1, n)) OF \(n)" + (plan.loops ? " · LOOP" : "")
             }
-            let name = endless != nil ? "ENDLESS" : (routes.isEmpty ? "" : routes[routeIndex].name.uppercased())
+            let name = endless != nil ? "ENDLESS" : (routes.isEmpty ? "" : routeTitle(routeIndex).uppercased())
             if flightPlan != nil, let stop = planStop {
                 return "FLIGHT MODE CRUISE — \(name) · PLAN STOPPED" + (stop.leg >= 0 ? " AT \(stop.leg + 1)" : "")
             }
@@ -2003,7 +2415,10 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         let dt = lastSimTime.map { min(0.1, now - $0) } ?? 0
         lastSimTime = now
         let manual = input.control(dt: dt)
-        simulation.advance(by: dt, obstacles: city, extent: city.manifest.extentM) { s, stepDt in
+        // The start hold (F1b): while the first leg from the start spot is built, the aircraft is not moved. It is not a pause:
+        // Z, the full map and the start screen keep their own pause as ever. The wait counts and ends at its limit (D-0091).
+        tickStartWait(now: now)
+        simulation.advance(by: startHold ? 0 : dt, obstacles: city, extent: city.manifest.extentM) { s, stepDt in
             // Each fixed step: the autopilot sees the state it is flying from, and the pilot blends.
             pilot.advance(dt: stepDt)
             // With no route there is no autopilot, so this is hand flying: give it the manual response (D-0066), as `Pilot.blended` does.
@@ -2081,8 +2496,16 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
                     endlessLabel = pending.label
                     endlessCount += 1
                     endlessPending = nil
-                    autopilotHint = 0
-                    handBack = nil
+                    if pending.chained {
+                        autopilotHint = 0
+                        handBack = nil
+                    } else {
+                        // An unchained loop (the Country fallback) starts elsewhere: entered as the first loop is, by a hand-back.
+                        autopilotHint = nil
+                        handBack = pilot.mode == .auto ? HandBack(heading: s.heading) : nil
+                        entryPending = handBack != nil
+                        entryClock = nil
+                    }
                     swapTrigger.reset(swapIndex: EndlessFlight.swapIndex(route: pending.route, plan: pending.plan),
                                       count: pending.route.count)
                 } else {
@@ -2115,6 +2538,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
         }
         renderer.mapPlan = planDraw()
         renderer.mapLabels = activeLabels
+        renderer.mapOwnLandmarks = model.ownLandmarks
         renderer.showsGlobe = model.showGlobe
 
         // The HUD for this frame (1.4 step 3): its text and rects go to the renderer, and where the overlays sit to the
@@ -2218,7 +2642,7 @@ final class FlightRenderer: NSObject, MTKViewDelegate {
             }
             let geo = frame.coordinates(east: state.east, north: state.north)
             model.hud = HUDReadout(mode: modeLine(),
-                                   altitudeFt: state.altitude * 3.280_84,
+                                   altitudeFt: HUDText.displayAltitude(altitude: state.altitude, datumOffsetM: city.manifest.datumOffsetM) * 3.280_84,
                                    speedKt: state.speed / FlightTuning.knotsToMetresPerSecond,
                                    headingDeg: wrapTau(state.heading) * 180 / Double.pi,
                                    latitude: geo.lat, longitude: geo.lon,
@@ -2343,6 +2767,25 @@ struct MetalView: NSViewRepresentable {
                 }
             }
         }
+        // The controller's buttons go the same way as their keys (G1); it flies only while the keys would.
+        // With the L panel open, the buttons do what its keys do there: D-pad left moves down (Tab), D-pad up and down move (the
+        // arrows; Advanced only, as T and V), Cross flips the selected switch (Space). D-pad right still closes it (L).
+        input.onPadAction = { [weak view, weak model] name in
+            if let flight = model?.flight, model?.labelPanel != nil {
+                switch name {
+                case "tab", "v": flight.labelPanelMove(by: 1); return
+                case "t": flight.labelPanelMove(by: -1); return
+                case "space": flight.labelPanelFlip(); return
+                default: break
+                }
+            }
+            view?.onAction?(name)
+        }
+        input.padAllowed = { [weak view, weak model] in
+            guard let view, let model else { return false }
+            return view.window?.isKeyWindow == true && model.startScreen == nil && model.routePicker == nil && model.savePlan == nil
+        }
+        input.startController()
         view.onCornerClick = { [weak model] unit, kind in
             MainActor.assumeIsolated { model?.flight?.cornerClick(unit: unit, kind: kind) ?? false }
         }

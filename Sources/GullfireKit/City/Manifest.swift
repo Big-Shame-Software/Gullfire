@@ -113,4 +113,42 @@ public struct Manifest: Codable, Sendable, Equatable {
     public var obstacleGrid: ObstacleGridInfo
     public var heights: HeightCounts
     public var tiles: TileIndex? = nil
+
+    // Terrain packages (formatVersion 2, `kind: "terrain"`; Spikes/TERRAIN_SPEC.md §3, D-0096). All optional and nil in
+    // city packages, so a city manifest encodes to the same bytes as before they existed (CityPackageUnchangedTests).
+
+    public struct HeightRange: Codable, Sendable, Equatable {
+        public var min: Double
+        public var max: Double
+    }
+    public struct TerrainSource: Codable, Sendable, Equatable {
+        /// The converter adapter that made `raw/height.f32` (for example "generated").
+        public var adapter: String
+        /// The generator's seed, for generated maps.
+        public var seed: Int?
+        /// The adapter's own version string, so a rebuild can tell whether it would give the same grid.
+        public var version: String?
+    }
+    public struct RouteEntry: Codable, Sendable, Equatable {
+        /// The file is `routes/<key>.json`.
+        public var key: String
+        public var name: String
+    }
+
+    /// "terrain" for terrain packages; absent (a city) otherwise.
+    public var kind: String? = nil
+    /// The map's own ceiling in metres: highest rebased ground + 1,500 m, rounded up to 100 m.
+    public var ceilingM: Double? = nil
+    /// What was subtracted from the source heights so the lowest ground is 0. Height above the datum = up + this.
+    public var datumOffsetM: Double? = nil
+    /// The rebased ground heights (min is 0).
+    public var heightRange: HeightRange? = nil
+    /// Free text: "generated", "EGM2008", "NAVD88".
+    public var datum: String? = nil
+    public var source: TerrainSource? = nil
+    /// Packaged routes (empty until TM4).
+    public var routes: [RouteEntry]? = nil
+    /// The terrain line groups in `lines.bin`, in file order ("contour", "index"). On terrain, `TileIndex.Entry.lines`
+    /// follows this table instead of `LineGroup`.
+    public var terrainLines: [LineGroupRange]? = nil
 }

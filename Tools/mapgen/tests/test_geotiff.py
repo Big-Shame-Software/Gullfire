@@ -183,11 +183,18 @@ class Refusals(Base):
         with self.assertRaises(geotiff.RasterError):
             geotiff.open_raster(p)
 
-    def test_lzw_compression(self):
+    def test_lzw_compression_reads_exactly(self):
         p = self.path("lzw.tif")
         tiffwriter.write_geotiff(p, self.arr, X0, Y0, CELL, compression=5, rows_per_strip=5)
-        with self.assertRaises(geotiff.RasterError):
-            geotiff.open_raster(p)
+        np.testing.assert_array_equal(self.full(geotiff.open_raster(p)).data, self.arr.astype(np.float32))
+
+    def test_unhandled_compression_is_refused(self):
+        for code in (7, 34887):                # JPEG, LERC
+            p = self.path(f"c{code}.tif")
+            tiffwriter.write_geotiff(p, self.arr, X0, Y0, CELL, compression=code, rows_per_strip=5)
+            with self.assertRaises(geotiff.RasterError) as ctx:
+                geotiff.open_raster(p)
+            self.assertIn(f"compression {code}", str(ctx.exception))
 
     def test_two_samples_per_pixel(self):
         p = self.write("two.tif")

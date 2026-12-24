@@ -8,8 +8,8 @@
 No map data comes with Gullfire. The recipe fetches today's data from its publishers (NYC Open Data's building
 footprints, the City's historical footprints, Overture's roads and water) and rebuilds the map from the reviewed
 choices in Tools/recipes/nyc1976/: which buildings stood in 1976 (roster.tsv), the corrections to them
-(corrections.json), a handful of hand-made outlines (geometry/handmade.geojson) and the land the map is cut to
-(land_mask.geojson). See Tools/recipes/nyc1976/README.md.
+(corrections.json), a handful of hand-made outlines (geometry/handmade.geojson), the reviewed building parts
+(geometry/parts.geojson, optional) and the land the map is cut to (land_mask.geojson). See Tools/recipes/nyc1976/README.md.
 
   --from DIR      build from inputs already on disk instead of fetching: DIR/buildings.geojson,
                   DIR/historical/historical_footprints.geojson, DIR/segment.geojsonl, DIR/water.geojsonl
@@ -27,6 +27,7 @@ as <folder>.previous. Nothing is installed: the last lines say how to copy it fo
 Exit codes: 0 built and accepted (or --check-only), 1 a step failed or the result was not accepted,
 2 usage, 4 a roster or correction target can't be found in either City layer (nothing was built).
 """
+import copy
 import datetime
 import hashlib
 import json
@@ -304,6 +305,105 @@ def apply_corrections(buildings, corrections, handmade):
     return counts
 
 
+PARTS_ASSET = "geometry/parts.geojson"
+PART_GEOMETRIES = ("Polygon", "MultiPolygon")
+EMPTY_PARTS = {"type": "FeatureCollection", "features": []}
+
+
+def _real(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _part_problems(pid, key, f):
+    """Why one asset part can't be used under the correction `key`; an empty list when it is fine."""
+    why = []
+    p = f.get("properties") if isinstance(f.get("properties"), dict) else {}
+    if not pid.startswith(f"{key}:part:") or not pid[len(key) + 6:].strip():
+        why.append(f"the id must look like {key}:part:<name>")
+    if p.get("parent") != key:
+        why.append(f"parent is {p.get('parent')!r}, not {key!r}")
+    lo, hi = p.get("min_height"), p.get("height")
+    if not (_real(lo) and _real(hi) and 0 <= lo < hi <= 1000):
+        why.append(f"min_height {lo!r} and height {hi!r} must be numbers with 0 <= min_height < height <= 1000")
+    sources = p.get("sources")
+    if not (isinstance(sources, list) and sources and all(
+            isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k] for k in ("dataset", "license"))
+            for s in sources)):
+        why.append("sources must be a non-empty list of items with a dataset and a license")
+    geometry = f.get("geometry")
+    if not (isinstance(geometry, dict) and geometry.get("type") in PART_GEOMETRIES):
+        why.append("the geometry must be a Polygon or MultiPolygon")
+    return why
+
+
+def apply_parts(buildings, corrections, parts_asset):
+    """Turn the reviewed parts of the `update` entries into building_part features. Returns them (entries in key
+    order, parts in the listed order) and sets has_parts on their parents, but only when nothing is wrong: every
+    problem is collected and raised as Unresolved before anything changes."""
+    bad, assets, listed = [], {}, {}
+    features = parts_asset.get("features") if isinstance(parts_asset, dict) else None
+    if not isinstance(features, list):
+        bad.append({"id": PARTS_ASSET, "why": "parts asset: not a FeatureCollection with a features list"})
+        features = []
+    for f in features:
+        if not isinstance(f, dict):
+            bad.append({"id": repr(f)[:40], "why": "parts asset: an entry that is not a feature"})
+            continue
+        fid = f.get("id")
+        if not isinstance(fid, str):
+            bad.append({"id": str(fid), "why": "parts asset: a part without a string id"})
+            continue
+        if fid in assets:
+            bad.append({"id": fid, "why": "parts asset: the id is used twice"})
+        assets[fid] = f
+    plan = []                                   # (key, [part ids])
+    for key in sorted(corrections["entries"]):
+        e = corrections["entries"][key]
+        if "parts" not in e:
+            continue
+        spec = e["parts"]
+        if isinstance(spec, dict) and isinstance(spec.get("ids"), list):
+            for pid in spec["ids"]:
+                if isinstance(pid, str):
+                    listed.setdefault(pid, key)     # refused below, but not an orphan as well
+        if e["operation"] != "update":
+            bad.append({"id": key, "why": f"parts: only an update may have parts, not {e['operation']!r}"})
+            continue
+        ids = spec.get("ids") if isinstance(spec, dict) else None
+        if not (isinstance(spec, dict) and spec.get("asset") == PARTS_ASSET and isinstance(ids, list) and ids
+                and all(isinstance(i, str) for i in ids)):
+            bad.append({"id": key, "why": f"parts: needs asset {PARTS_ASSET!r} and a non-empty list of id strings"})
+            continue
+        if len(set(ids)) != len(ids):
+            bad.append({"id": key, "why": "parts: an id is listed twice"})
+        for pid in ids:
+            if pid in listed and listed[pid] != key:
+                bad.append({"id": pid, "why": f"parts: listed by both {listed[pid]} and {key}"})
+            listed.setdefault(pid, key)
+        if key not in buildings:                # apply_corrections reports that
+            continue
+        for pid in dict.fromkeys(ids):
+            if pid not in assets:
+                bad.append({"id": pid, "why": "parts: not in the parts asset"})
+                continue
+            bad += [{"id": pid, "why": f"parts: {w}"} for w in _part_problems(pid, key, assets[pid])]
+        plan.append((key, ids))
+    bad += [{"id": pid, "why": "parts asset: a part no correction lists"} for pid in assets if pid not in listed]
+    if bad:
+        raise Unresolved(bad)
+    out = []
+    for key, ids in plan:
+        parent = buildings[key]["properties"]["doitt_id"]
+        for pid in ids:
+            f = assets[pid]
+            props = copy.deepcopy(f["properties"])
+            props.pop("parent", None)
+            props["building_id"] = parent
+            out.append({"type": "Feature", "id": pid, "properties": props, "geometry": copy.deepcopy(f["geometry"])})
+        buildings[key]["properties"]["has_parts"] = True
+    return out
+
+
 def water_filter(src, dst, mask_path):
     """Copy the water layer, leaving out polygons wholly outside the mask's land and water (the far-bank docks)."""
     from shapely.geometry import shape
@@ -397,13 +497,15 @@ def route_inset(route_path, box):
     return best
 
 
-def accept(city_dir, recipe):
+def accept(city_dir, recipe, parts=0, parents=0):
+    """The acceptance checks. The building count is the buildings the map draws or replaces with parts: the packer's
+    solid count, less the `parts` written to building_part, plus the `parents` they replace (not drawn themselves)."""
     a = recipe["acceptance"]
     manifest = load_json(os.path.join(city_dir, "manifest.json"))
     names = {l["name"] for l in load_json(os.path.join(city_dir, "landmarks.json"))["landmarks"]}
     box = local_box(recipe)
     checks = []
-    n = manifest["solidCount"]
+    n = manifest["solidCount"] - parts + parents
     checks.append(("buildings", a["buildingsMin"] <= n <= a["buildingsMax"], f"{n} (accepted {a['buildingsMin']}-{a['buildingsMax']})"))
     missing = sorted(set(a["landmarkNames"]) - names)
     checks.append(("landmarks", not missing, f"{len(a['landmarkNames']) - len(missing)} of {len(a['landmarkNames'])}"
@@ -604,15 +706,17 @@ def fetch_all(recipe, folder, log):
 
 def load_recipe():
     recipe = load_json(os.path.join(RECIPE_DIR, "recipe.json"))
+    parts_path = os.path.join(RECIPE_DIR, "geometry", "parts.geojson")
+    parts = load_json(parts_path) if os.path.isfile(parts_path) else copy.deepcopy(EMPTY_PARTS)
     return (recipe, load_json(os.path.join(RECIPE_DIR, "inputs.lock.json")),
             read_roster(os.path.join(RECIPE_DIR, "roster.tsv")),
             load_json(os.path.join(RECIPE_DIR, "corrections.json")),
-            load_json(os.path.join(RECIPE_DIR, "geometry", "handmade.geojson")))
+            load_json(os.path.join(RECIPE_DIR, "geometry", "handmade.geojson")), parts)
 
 
-def config_for(recipe, staging, dates, segment_path):
+def config_for(recipe, staging, dates, segment_path, parts_path=None):
     attribution = recipe["attribution"].replace("{city_date}", dates.get("current") or "unknown")
-    return {
+    config = {
         "format": "gullfire-city/1", "id": "nyc1976", "name": recipe["package"]["folder"],
         "bbox": recipe["bbox"], "origin": recipe["origin"], "river": recipe["river"], "note": recipe["note"],
         "landMask": "land_mask.geojson",
@@ -627,10 +731,13 @@ def config_for(recipe, staging, dates, segment_path):
             },
         },
     }
+    if parts_path:
+        config["source"]["layers"]["building_part"] = {"path": parts_path}
+    return config
 
 
 def run(args, log=print):
-    recipe, lock, roster, corrections, handmade = load_recipe()
+    recipe, lock, roster, corrections, handmade, parts_asset = load_recipe()
     recipe.setdefault("sources", {k: lock["sources"][k] for k in ("current", "historical")})
     out_root = os.path.abspath(args.get("out") or os.path.join(ROOT, "Cities", "NewYork1976", "build"))
     folder = recipe["package"]["folder"]
@@ -673,9 +780,10 @@ def run(args, log=print):
     try:
         buildings, moves = resolve(roster, current, historical)
         counts = apply_corrections(buildings, corrections, handmade)
+        parts = apply_parts(buildings, corrections, parts_asset)
     except Unresolved as e:
         rows = e.args[0]
-        log(f"{len(rows)} roster or correction targets can't be found in either City layer; nothing was built:")
+        log(f"{len(rows)} roster, correction or parts problems (a target missing from both City layers, or a part that fails its checks); nothing was built:")
         for r in rows[:50]:
             log("  " + ", ".join(f"{k} {v}" for k, v in r.items()))
         os.makedirs(work, exist_ok=True)
@@ -684,6 +792,8 @@ def run(args, log=print):
             log(f"The fetched inputs are kept; build again from them with --from '{inputs_dir}'.")
         return 4
     log(f"    {len(buildings)} buildings; corrections {counts}; {len(moves)} found in the other City layer")
+    if parts:
+        log(f"    {len(parts)} building parts")
 
     staging = os.path.join(work, "staging")
     os.makedirs(staging, exist_ok=True)
@@ -693,8 +803,11 @@ def run(args, log=print):
     water = water_filter(paths["water"], os.path.join(staging, "water.geojsonl"),
                          os.path.join(RECIPE_DIR, "land_mask.geojson"))
     log(f"    water records kept {water['kept']}, far-bank dropped {water['dropped']}")
+    if parts:
+        write_atomic(os.path.join(staging, "building_parts_1976.geojson"), {"type": "FeatureCollection", "features": parts})
     config_path = os.path.join(staging, "nyc1976.json")
-    write_atomic(config_path, config_for(recipe, staging, dates, paths["segment"]))
+    write_atomic(config_path, config_for(recipe, staging, dates, paths["segment"],
+                                         "building_parts_1976.geojson" if parts else None))
 
     py = [sys.executable, "-I"]
     build = os.path.join(work, "build")
@@ -708,7 +821,8 @@ def run(args, log=print):
     subprocess.run(py + [os.path.join(ROOT, "Tools", "convert_city.py"), "--validate", city_dir, config_path], check=True)
 
     log("==> acceptance")
-    checks = accept(city_dir, recipe)
+    parents = len({f["properties"]["building_id"] for f in parts})     # each is a written building the packer hides
+    checks = accept(city_dir, recipe, len(parts), parents)
     for name, ok, text in checks:
         log(f"    {'ok  ' if ok else 'FAIL'} {name}: {text}")
     passed = all(ok for _, ok, _ in checks)
@@ -718,7 +832,8 @@ def run(args, log=print):
         "correctionsFormat": corrections["format"], "inputs": described, "warnings": warnings,
         "drift": {"againstLock": changed, "newCurrentRowsLeftOut": len(new_rows), "movedLayer": moves},
         "fetchedBytesByHost": dict(BYTES_BY_HOST),
-        "buildings": len(buildings), "corrections": counts, "water": water, "hudson": [before, after],
+        "buildings": len(buildings), "corrections": counts, "parts": len(parts),
+        "solids": load_json(os.path.join(city_dir, "manifest.json"))["solidCount"], "water": water, "hudson": [before, after],
         "acceptance": [{"check": n, "ok": ok, "detail": t} for n, ok, t in checks],
         "output": output_manifest(city_dir),
     }

@@ -39,7 +39,8 @@ def main(argv):
             print(e, file=sys.stderr)
             return 2
         for a in found.values():
-            print(f"{a.id:12} {a.tag:10} {'private' if a.private else 'public '}  {a.summary}")
+            line = f"{a.id:12} {a.tag:10} {'private' if a.private else 'public '}  {a.summary}"
+            print(line + ("" if a.kind == "city" else "  [terrain]"))
         return 0
     if len(args) == 3 and args[0] == "--validate":
         from mapgen import validate

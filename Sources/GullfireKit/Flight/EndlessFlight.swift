@@ -16,6 +16,8 @@ public struct EndlessFlight: Sendable {
     private let city: CityPackage
     private let graph: StreetGraph
     private let joinSettings: JoinSettings
+    /// The assembly the walker flies the stretches with: the cities' `.standard`, or height above the ground on terrain.
+    private let walkSettings: WalkSettings
 
     /// nil when the package has no street graph (`StreetGraph.load` returns nil) or when loading it throws.
     /// `graph` is the street graph already loaded (the app loads it once, off the main thread); without it the file is read here.
@@ -24,7 +26,14 @@ public struct EndlessFlight: Sendable {
         self.seed = seed
         self.city = city
         self.graph = graph
-        self.joinSettings = JoinSettings.standard(for: city.manifest)
+        var walk = WalkSettings.standard
+        if city.isTerrain {
+            self.joinSettings = JoinSettings.terrain(for: city)
+            walk.assembly = AssemblySettings.terrain(for: city)
+        } else {
+            self.joinSettings = JoinSettings.standard(for: city.manifest)
+        }
+        self.walkSettings = walk
     }
 
     /// The next loop, as an ordinary Route plus the plan it came from. Tries seeds seed+loopNumber, seed+loopNumber+1, ...
@@ -46,7 +55,7 @@ public struct EndlessFlight: Sendable {
         var offset = loopNumber
         for _ in 0..<Self.maxSeedsInARow {
             let trySeed = seed &+ UInt64(offset)
-            if let plan = RouteWalker.loop(graph: graph, obstacles: city, seed: trySeed, joinSettings: joinSettings),
+            if let plan = RouteWalker.loop(graph: graph, obstacles: city, seed: trySeed, joinSettings: joinSettings, settings: walkSettings),
                Self.isChainable(plan) {
                 // Back-to-back loops must differ: on a small package adjacent seeds can make the same loop.
                 let ids = plan.stretches.map { $0.stretch.id }
@@ -73,7 +82,7 @@ public struct EndlessFlight: Sendable {
         for _ in 0..<Self.maxSeedsInARow {
             let trySeed = seed &+ UInt64(offset)
             if let next = RouteWalker.loop(graph: graph, obstacles: city, seed: trySeed, joinSettings: joinSettings,
-                                           startingWith: start), Self.isChainable(next) {
+                                           settings: walkSettings, startingWith: start), Self.isChainable(next) {
                 let ids = next.stretches.map { $0.stretch.id }
                 if ids == lastStretchIDs { offset += 1; continue }
                 lastStretchIDs = ids
@@ -89,6 +98,15 @@ public struct EndlessFlight: Sendable {
         return nil
     }
 
+    /// The endless fallback for terrain maps. The loop chained from `plan` when one can be built (`chained: true`, exactly what
+    /// `nextLoop(after:)` gives); otherwise a fresh loop from `nextLoop()` (`chained: false`), which starts elsewhere, so the
+    /// caller enters it from where the aircraft is. nil only when both fail.
+    public mutating func nextLoopOrFresh(after plan: RoutePlan) -> (route: Route, plan: RoutePlan, chained: Bool)? {
+        if let loop = nextLoop(after: plan) { return (loop.route, loop.plan, true) }
+        guard let fresh = nextLoop() else { return nil }
+        return (fresh.route, fresh.plan, false)
+    }
+
     /// The first loop of a pick: a loop whose first stretch is the street `id`, flown in the direction `reversed`. Tries
     /// seeds seed+loopNumber, seed+loopNumber+1, ... (at most 12 in a row) as `nextLoop()` does; loopNumber advances past
     /// the one used. When all 12 fail, nil is returned and loopNumber advances by 12, so a retry tries seeds not yet tried.
@@ -100,7 +118,7 @@ public struct EndlessFlight: Sendable {
         for _ in 0..<Self.maxSeedsInARow {
             let trySeed = seed &+ UInt64(offset)
             if let plan = RouteWalker.loop(graph: graph, obstacles: city, seed: trySeed, joinSettings: joinSettings,
-                                           startingWith: (id: id, reversed: reversed)) {
+                                           settings: walkSettings, startingWith: (id: id, reversed: reversed)) {
                 if Self.isChainable(plan) { return accept(plan, offset: offset) }
                 if fallback == nil { fallback = (offset, plan) }
             }

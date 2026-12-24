@@ -4,6 +4,8 @@ An adapter module defines:
 
     ID = "geojson"                   unique among all adapters, public and private
     TAG = "public"                   "public" or "restricted"; only "public" may live in this folder
+    KIND = "city"   optional, and absent in this folder: adapters here are city adapters (KIND absent or "city");
+                    terrain adapters live in Tools/mapgen/terrain_adapters/
     SUMMARY = "one line for people"
     def sources(config): ...         the datasets and licences it will write into features' "sources",
                                      as [{"dataset": ..., "license": ...}]

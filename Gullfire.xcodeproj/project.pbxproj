@@ -31,6 +31,7 @@
 		2BBA8D7550387A1CEF220D58 /* StreetGraphParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E52EDDBAE43CDE0E5B9AD1C /* StreetGraphParser.swift */; };
 		2BF81BD7014E9430DB0C0402 /* CornerMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = C426D86BCD3761921400560E /* CornerMap.swift */; };
 		2CAC0521C1D5620219D0B8C0 /* ProfilePlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD972A6F677928B8BDA3AF1E /* ProfilePlot.swift */; };
+		2D54E7D5678713A03DB85AC5 /* CoordinateInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4955631D5576F9B497EEEA /* CoordinateInput.swift */; };
 		330456FEC5C2F5BAB196564E /* JoinBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9470784BD9AC16A97E461DF8 /* JoinBuilder.swift */; };
 		368A3BAA63C9FDCD8437A7D4 /* RoutePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C31BE357DC8361906FF75C8 /* RoutePicker.swift */; };
 		36A72ADF90D43BA1E09F59EE /* PlannedFlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23EB073CB5BFA04041DD2D68 /* PlannedFlight.swift */; };
@@ -42,6 +43,7 @@
 		43C5057F56FE9C851A51B075 /* FlightState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8D42E047F2E719125B07407 /* FlightState.swift */; };
 		4C004668846A7057A8E7E7C2 /* TileSpill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8296E7EA7F9CEDFD55248D0F /* TileSpill.swift */; };
 		4C124CD0E60A892EB77285C4 /* MetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ADA1049415905A193453E20 /* MetalView.swift */; };
+		513110C850B3CDB02FCD3023 /* TerrainStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52574F265548E827F49D69A /* TerrainStyle.swift */; };
 		520AA4C1C1672A98EB1532C9 /* BorderDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDB7B6A839AB7840727AD314 /* BorderDots.swift */; };
 		52B1E4FDB25D6D7C6E3DBA15 /* Avoidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = A953FDFD5DB5B386F35C95C2 /* Avoidance.swift */; };
 		58580193FF9D8A51BA7AC741 /* LocalFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9341BEF86A4D7F1B7979D00F /* LocalFrame.swift */; };
@@ -61,7 +63,9 @@
 		690D19360B9E1EDC0AA7D951 /* LabelSet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 744A2F0F85965DA0E1E690E1 /* LabelSet.swift */; };
 		69D770AFA391F9AE0CD1E6DA /* ModeExclusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8519F45D8DDEB8D8505C1E0 /* ModeExclusion.swift */; };
 		702A6B6AD14026D5B98425BF /* RouteAssembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73191F85381AD5E839AB3BC4 /* RouteAssembler.swift */; };
+		748E41B836025D93E11ED593 /* BSSFeedback in Frameworks */ = {isa = PBXBuildFile; productRef = 594540F84335B2D5BD3576C6 /* BSSFeedback */; };
 		77A39F4E15AEC0C7ACF7BAB6 /* FlightPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E5FE4841498889F6A3C1CCF /* FlightPlan.swift */; };
+		7AB1D671DABD36FF6FA1DEDB /* FlightStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CF93BD33FA77202962E2D8D /* FlightStart.swift */; };
 		7B5D02F37349443935A98C91 /* KeyLegend.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68D0F12E3546455BCE6BB4BE /* KeyLegend.swift */; };
 		7EAC63C0869E76EA3142E68D /* DrawDistancePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6CFDF9DF497767FCFFFD56C /* DrawDistancePolicy.swift */; };
 		835866A8FC38438178C0A7B7 /* EarClip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 229D3355D865187322296342 /* EarClip.swift */; };
@@ -70,6 +74,9 @@
 		888762E70EE2A7FB52E1ECA1 /* CityCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10501F77014B146B12158E2 /* CityCatalog.swift */; };
 		8FC3190B01639A4DBD07506A /* Route.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0453112C006CB941CA624F9D /* Route.swift */; };
 		9022620C77BB7952B352DE33 /* DryRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3547DA76C6C6E7B8AB4DFA /* DryRun.swift */; };
+		918DA1350B005CE2D98F5D46 /* TerrainRoutes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1370F2BCB54E5BCFC0F04160 /* TerrainRoutes.swift */; };
+		921EF6CA7F3E1F080664F6BA /* TerrainWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A6267F9A6826F524B0618D1 /* TerrainWriter.swift */; };
+		961F5BDBA4F08124BEBBC59A /* OwnLandmarkList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FE383F6AF8D3063994CB1A /* OwnLandmarkList.swift */; };
 		9AF0C1A700BF4DDFB003B39E /* LabelData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0172F5F3DAAF52FAD69367BC /* LabelData.swift */; };
 		9B6535AEEB65CE2F6A350E0C /* Offscreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A5797B763F49AEBFB16FD07 /* Offscreen.swift */; };
 		9ED098DE1432A8BF1DF14A9C /* PackageWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4925D6671D5C4D6AA0D22E /* PackageWriter.swift */; };
@@ -80,11 +87,14 @@
 		A7BD7A6629612A9F8D342F7E /* Simulation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24395483B174303BE0838F8 /* Simulation.swift */; };
 		ABE5E4770FB4A8D7699086D2 /* RouteListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 352208BC8154B1C595C6DE55 /* RouteListView.swift */; };
 		AD1F2D22EF4209781B6C208B /* BSSMidiLoop in Frameworks */ = {isa = PBXBuildFile; productRef = 47F94A2315BCAE3C928C4342 /* BSSMidiLoop */; };
+		AD55B9FEFA539A1F56DA93D7 /* OwnLandmarkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D77A893067992426E10316 /* OwnLandmarkStore.swift */; };
 		AE804F33F23967D0A717069E /* Camera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC7FFEAA836691BE5902A6D /* Camera.swift */; };
 		B3A7E42BE47B09D27D5BCAA3 /* ObstacleGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A2FD9A1CD650E2EE5A96E97 /* ObstacleGrid.swift */; };
 		B59A459AE5283EED1D3C5AF4 /* Shaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC27B8F55849156CF311D3E8 /* Shaders.swift */; };
 		B6C5734561B2CF2B3D6EB517 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115699BF55008ADD2FEBDE97 /* AppModel.swift */; };
+		B82200D90172E2806BBFD5D2 /* LandmarkMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = E431F76BBDA21BB6460EBA89 /* LandmarkMap.swift */; };
 		B8D266832E615BC8807101C2 /* Extruder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27B5E7DB0EB8C404FFE507AE /* Extruder.swift */; };
+		BC7F9FC5D2B99BAAEDABEA15 /* StartSpot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 777DFBA7DB76D4F49A4D5D18 /* StartSpot.swift */; };
 		BD106084739B89B085A7F75B /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DB5AF4B0FC92DCD1BAC937E /* Renderer.swift */; };
 		BD7ADE07631003533348D002 /* RenderScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 675CF1170631AB48D00DA630 /* RenderScale.swift */; };
 		C394E34F8FA494E0339C6EC3 /* HUDLevel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A16BAF076C1206CB12D57C2F /* HUDLevel.swift */; };
@@ -108,6 +118,7 @@
 		DB408C7B9137B69ECFB9F6D3 /* TextRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07C49B67D8A2E578D8CF7037 /* TextRenderer.swift */; };
 		DC77ADA64369516CE6DC21AB /* GeoJSONLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EC344970AAEFED55CF7F831 /* GeoJSONLines.swift */; };
 		DDAA9A7986291172977C8814 /* LabelPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = D29CC9A37DEEF01CAF1450C0 /* LabelPlacement.swift */; };
+		DF096FF05AA7134DF981CDE8 /* ControllerMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34164980438FBE7846F9C805 /* ControllerMapping.swift */; };
 		E865519254ACEDFF9EC6F7EB /* RecipeList.swift in Sources */ = {isa = PBXBuildFile; fileRef = A98016908345B4B0A005B287 /* RecipeList.swift */; };
 		E883D08F8B180B3D9AC4F200 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945C7BB381399E4AD8133F87 /* AboutView.swift */; };
 		E8F72931F6E8247342ECB83C /* CornerMapRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0FB1913DD300B1F0F69B669 /* CornerMapRenderer.swift */; };
@@ -159,6 +170,7 @@
 		0E52EDDBAE43CDE0E5B9AD1C /* StreetGraphParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreetGraphParser.swift; sourceTree = "<group>"; };
 		115699BF55008ADD2FEBDE97 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		12E270D5382EBDF90E4CBD94 /* EndlessFlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndlessFlight.swift; sourceTree = "<group>"; };
+		1370F2BCB54E5BCFC0F04160 /* TerrainRoutes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainRoutes.swift; sourceTree = "<group>"; };
 		19FD429F642ECD72AB208E40 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		1A1B5E196866467B56690B68 /* EmptyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyStateView.swift; sourceTree = "<group>"; };
 		1AB962806E5F41594A30F2F5 /* CrossfadePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrossfadePlan.swift; sourceTree = "<group>"; };
@@ -169,9 +181,11 @@
 		27B5E7DB0EB8C404FFE507AE /* Extruder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extruder.swift; sourceTree = "<group>"; };
 		284000E1D7B97989DDC7C120 /* AircraftModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AircraftModel.swift; sourceTree = "<group>"; };
 		2A5797B763F49AEBFB16FD07 /* Offscreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Offscreen.swift; sourceTree = "<group>"; };
+		2A6267F9A6826F524B0618D1 /* TerrainWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainWriter.swift; sourceTree = "<group>"; };
 		2D07EE37E751C52411535F3C /* TrackPlot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackPlot.swift; sourceTree = "<group>"; };
 		2DFE6A6C6811486C332D7C60 /* Autopilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Autopilot.swift; sourceTree = "<group>"; };
 		30D5F1756B44C48DE448931F /* SnapshotHook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotHook.swift; sourceTree = "<group>"; };
+		34164980438FBE7846F9C805 /* ControllerMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerMapping.swift; sourceTree = "<group>"; };
 		352208BC8154B1C595C6DE55 /* RouteListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteListView.swift; sourceTree = "<group>"; };
 		39815BEE184BFC087BF45426 /* NamesBuild.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NamesBuild.swift; sourceTree = "<group>"; };
 		3C31BE357DC8361906FF75C8 /* RoutePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePicker.swift; sourceTree = "<group>"; };
@@ -198,11 +212,15 @@
 		713BC99332897C6A29B3197F /* RouteList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteList.swift; sourceTree = "<group>"; };
 		73191F85381AD5E839AB3BC4 /* RouteAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteAssembler.swift; sourceTree = "<group>"; };
 		744A2F0F85965DA0E1E690E1 /* LabelSet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelSet.swift; sourceTree = "<group>"; };
+		777DFBA7DB76D4F49A4D5D18 /* StartSpot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartSpot.swift; sourceTree = "<group>"; };
+		7CF93BD33FA77202962E2D8D /* FlightStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightStart.swift; sourceTree = "<group>"; };
 		7EC7FFEAA836691BE5902A6D /* Camera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Camera.swift; sourceTree = "<group>"; };
 		8296E7EA7F9CEDFD55248D0F /* TileSpill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileSpill.swift; sourceTree = "<group>"; };
 		83618CAA33899CD39D37ADC8 /* gymnopedie_1.mid */ = {isa = PBXFileReference; lastKnownFileType = audio.midi; path = gymnopedie_1.mid; sourceTree = "<group>"; };
 		8384AF553FA8FEDB67EC8E6B /* StartPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartPreview.swift; sourceTree = "<group>"; };
+		87D77A893067992426E10316 /* OwnLandmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnLandmarkStore.swift; sourceTree = "<group>"; };
 		880D4E70AB59756DBC22501E /* CathedralSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CathedralSheet.swift; sourceTree = "<group>"; };
+		8B4955631D5576F9B497EEEA /* CoordinateInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoordinateInput.swift; sourceTree = "<group>"; };
 		8D3547DA76C6C6E7B8AB4DFA /* DryRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DryRun.swift; sourceTree = "<group>"; };
 		8EC344970AAEFED55CF7F831 /* GeoJSONLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoJSONLines.swift; sourceTree = "<group>"; };
 		901808A53912B74760A0845B /* GullfireApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GullfireApp.swift; sourceTree = "<group>"; };
@@ -243,6 +261,8 @@
 		D7233CD3505614C1B103BDB0 /* HUDText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HUDText.swift; sourceTree = "<group>"; };
 		D8D42E047F2E719125B07407 /* FlightState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightState.swift; sourceTree = "<group>"; };
 		DF453BC9BB0A790428C15026 /* OverlayLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayLayout.swift; sourceTree = "<group>"; };
+		E2FE383F6AF8D3063994CB1A /* OwnLandmarkList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnLandmarkList.swift; sourceTree = "<group>"; };
+		E431F76BBDA21BB6460EBA89 /* LandmarkMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandmarkMap.swift; sourceTree = "<group>"; };
 		E4EC29868DE46892AAA33E21 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
 		E6A1FE67997E3282DBA8F341 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		E6CFDF9DF497767FCFFFD56C /* DrawDistancePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawDistancePolicy.swift; sourceTree = "<group>"; };
@@ -251,6 +271,7 @@
 		EC9B8E98AF7CBF37870F4C92 /* Footprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Footprint.swift; sourceTree = "<group>"; };
 		F21660003787A6E7EF9C78C0 /* PerfLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfLog.swift; sourceTree = "<group>"; };
 		F24395483B174303BE0838F8 /* Simulation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Simulation.swift; sourceTree = "<group>"; };
+		F52574F265548E827F49D69A /* TerrainStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainStyle.swift; sourceTree = "<group>"; };
 		F58A30F20942E7351FBD0144 /* RiverRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RiverRoute.swift; sourceTree = "<group>"; };
 		F780887CC0462D35D39BDE35 /* HUDFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HUDFrame.swift; sourceTree = "<group>"; };
 		F7C8012E424F1E5291B29D90 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
@@ -265,6 +286,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3CFBF749568CD90D66A45ABC /* GullfireKit.framework in Frameworks */,
+				748E41B836025D93E11ED593 /* BSSFeedback in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -318,6 +340,7 @@
 				DD683E3A7F188623A616FFCD /* City */,
 				A0F3C91E441224C8126E7730 /* Flight */,
 				6442FA0E31FDEDCDF9CC3CAD /* Geo */,
+				C3EE286392128B6F4CA9369A /* Landmarks */,
 				F29707D056EF6298931EC969 /* Render */,
 			);
 			path = GullfireKit;
@@ -361,11 +384,13 @@
 				A953FDFD5DB5B386F35C95C2 /* Avoidance.swift */,
 				56E0420C9E22ADC08FFA02FA /* ChaseCamera.swift */,
 				0CF429B5853C27ABF00A999D /* ChooseMap.swift */,
+				34164980438FBE7846F9C805 /* ControllerMapping.swift */,
 				CDF4B319557F36B763FF9242 /* CornerMapPick.swift */,
 				8D3547DA76C6C6E7B8AB4DFA /* DryRun.swift */,
 				12E270D5382EBDF90E4CBD94 /* EndlessFlight.swift */,
 				3E5FE4841498889F6A3C1CCF /* FlightPlan.swift */,
 				04CABD385806029046A3FE32 /* FlightScript.swift */,
+				7CF93BD33FA77202962E2D8D /* FlightStart.swift */,
 				D8D42E047F2E719125B07407 /* FlightState.swift */,
 				A16BAF076C1206CB12D57C2F /* HUDLevel.swift */,
 				D7233CD3505614C1B103BDB0 /* HUDText.swift */,
@@ -387,6 +412,7 @@
 				F24395483B174303BE0838F8 /* Simulation.swift */,
 				8384AF553FA8FEDB67EC8E6B /* StartPreview.swift */,
 				AC939630F24D8996C2B86189 /* StartScreen.swift */,
+				777DFBA7DB76D4F49A4D5D18 /* StartSpot.swift */,
 			);
 			path = Flight;
 			sourceTree = "<group>";
@@ -407,6 +433,17 @@
 				556DF430D8507C141E28566B /* GullfireKit.framework */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C3EE286392128B6F4CA9369A /* Landmarks */ = {
+			isa = PBXGroup;
+			children = (
+				8B4955631D5576F9B497EEEA /* CoordinateInput.swift */,
+				E431F76BBDA21BB6460EBA89 /* LandmarkMap.swift */,
+				E2FE383F6AF8D3063994CB1A /* OwnLandmarkList.swift */,
+				87D77A893067992426E10316 /* OwnLandmarkStore.swift */,
+			);
+			path = Landmarks;
 			sourceTree = "<group>";
 		};
 		CF6ADA0B725D884FBCF87D0E /* Resources */ = {
@@ -470,6 +507,8 @@
 				A98016908345B4B0A005B287 /* RecipeList.swift */,
 				5DB375CA51692B867003FBCA /* StreetGraph.swift */,
 				0E52EDDBAE43CDE0E5B9AD1C /* StreetGraphParser.swift */,
+				1370F2BCB54E5BCFC0F04160 /* TerrainRoutes.swift */,
+				2A6267F9A6826F524B0618D1 /* TerrainWriter.swift */,
 				C141914AEAE040FD34B262D5 /* TileIndex.swift */,
 				8296E7EA7F9CEDFD55248D0F /* TileSpill.swift */,
 				E8490DEB8B5DA6037C1F58C7 /* WhereAreYou.swift */,
@@ -501,6 +540,7 @@
 				5DB5AF4B0FC92DCD1BAC937E /* Renderer.swift */,
 				675CF1170631AB48D00DA630 /* RenderScale.swift */,
 				FC27B8F55849156CF311D3E8 /* Shaders.swift */,
+				F52574F265548E827F49D69A /* TerrainStyle.swift */,
 				FA79A5D06CCE81C04763A7A5 /* TextLayout.swift */,
 				07C49B67D8A2E578D8CF7037 /* TextRenderer.swift */,
 				2D07EE37E751C52411535F3C /* TrackPlot.swift */,
@@ -548,6 +588,7 @@
 			);
 			name = Gullfire;
 			packageProductDependencies = (
+				594540F84335B2D5BD3576C6 /* BSSFeedback */,
 			);
 			productName = Gullfire;
 			productReference = 0E26523E677E14AC112E2A1E /* Gullfire.app */;
@@ -655,6 +696,8 @@
 				6481CBE375D6A01389AC5CE7 /* ChooseMap.swift in Sources */,
 				888762E70EE2A7FB52E1ECA1 /* CityCatalog.swift in Sources */,
 				D01842B43E0A3B690320F9B0 /* CityPackage.swift in Sources */,
+				DF096FF05AA7134DF981CDE8 /* ControllerMapping.swift in Sources */,
+				2D54E7D5678713A03DB85AC5 /* CoordinateInput.swift in Sources */,
 				2BF81BD7014E9430DB0C0402 /* CornerMap.swift in Sources */,
 				9F412FD8555EE00B43E45F8B /* CornerMapPick.swift in Sources */,
 				E8F72931F6E8247342ECB83C /* CornerMapRenderer.swift in Sources */,
@@ -667,6 +710,7 @@
 				B8D266832E615BC8807101C2 /* Extruder.swift in Sources */,
 				77A39F4E15AEC0C7ACF7BAB6 /* FlightPlan.swift in Sources */,
 				096ECD7226DC1ED6930BBC57 /* FlightScript.swift in Sources */,
+				7AB1D671DABD36FF6FA1DEDB /* FlightStart.swift in Sources */,
 				43C5057F56FE9C851A51B075 /* FlightState.swift in Sources */,
 				5EC8652BB87D6343E3F23DE9 /* Frustum.swift in Sources */,
 				DC77ADA64369516CE6DC21AB /* GeoJSONLines.swift in Sources */,
@@ -680,6 +724,7 @@
 				DDAA9A7986291172977C8814 /* LabelPlacement.swift in Sources */,
 				0201DA89536EFCFD8634E7D9 /* LabelPlaces.swift in Sources */,
 				690D19360B9E1EDC0AA7D951 /* LabelSet.swift in Sources */,
+				B82200D90172E2806BBFD5D2 /* LandmarkMap.swift in Sources */,
 				C527B132394AC665B6207166 /* LevelOfDetail.swift in Sources */,
 				58580193FF9D8A51BA7AC741 /* LocalFrame.swift in Sources */,
 				FBA61DD0BB81FB8B5DF3BD31 /* MIDIMusic.swift in Sources */,
@@ -693,6 +738,8 @@
 				B3A7E42BE47B09D27D5BCAA3 /* ObstacleGrid.swift in Sources */,
 				9B6535AEEB65CE2F6A350E0C /* Offscreen.swift in Sources */,
 				147792BD0F0E4BDC66DEDCB4 /* OverlayLayout.swift in Sources */,
+				961F5BDBA4F08124BEBBC59A /* OwnLandmarkList.swift in Sources */,
+				AD55B9FEFA539A1F56DA93D7 /* OwnLandmarkStore.swift in Sources */,
 				9ED098DE1432A8BF1DF14A9C /* PackageWriter.swift in Sources */,
 				0B5745A4350A89205BD426F6 /* Palette.swift in Sources */,
 				3BD82046DCF477DE0C04C971 /* PlaceIndex.swift in Sources */,
@@ -716,8 +763,12 @@
 				A7BD7A6629612A9F8D342F7E /* Simulation.swift in Sources */,
 				DA8C7FB8CE95FA8607BDC90E /* StartPreview.swift in Sources */,
 				1DCDDCB5C605BDF72BF63448 /* StartScreen.swift in Sources */,
+				BC7F9FC5D2B99BAAEDABEA15 /* StartSpot.swift in Sources */,
 				2173D476585A84C96148E537 /* StreetGraph.swift in Sources */,
 				2BBA8D7550387A1CEF220D58 /* StreetGraphParser.swift in Sources */,
+				918DA1350B005CE2D98F5D46 /* TerrainRoutes.swift in Sources */,
+				513110C850B3CDB02FCD3023 /* TerrainStyle.swift in Sources */,
+				921EF6CA7F3E1F080664F6BA /* TerrainWriter.swift in Sources */,
 				6031F26B4F574B30B8088352 /* TextLayout.swift in Sources */,
 				DB408C7B9137B69ECFB9F6D3 /* TextRenderer.swift in Sources */,
 				093A7EDE7570DAEF6FA25DCE /* TileIndex.swift in Sources */,
@@ -835,7 +886,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Gullfire;
 				INFOPLIST_KEY_CFBundleIconName = AppIcon;
@@ -845,7 +896,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.0;
+				MARKETING_VERSION = 2.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.big-shame-software.Gullfire";
 				SDKROOT = macosx;
 			};
@@ -872,6 +923,7 @@
 				PRODUCT_NAME = GullfireKit;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
 				VERSIONING_SYSTEM = "apple-generic";
@@ -953,7 +1005,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Gullfire;
 				INFOPLIST_KEY_CFBundleIconName = AppIcon;
@@ -963,7 +1015,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.0;
+				MARKETING_VERSION = 2.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.big-shame-software.Gullfire";
 				SDKROOT = macosx;
 			};
@@ -1012,6 +1064,10 @@
 		47F94A2315BCAE3C928C4342 /* BSSMidiLoop */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BSSMidiLoop;
+		};
+		594540F84335B2D5BD3576C6 /* BSSFeedback */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BSSFeedback;
 		};
 		9DF86E93030AAC3D75C52541 /* BSSMidiPlayer */ = {
 			isa = XCSwiftPackageProductDependency;

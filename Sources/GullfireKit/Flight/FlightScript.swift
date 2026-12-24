@@ -28,18 +28,19 @@ public enum FlightScript {
     }
 
     /// Starts 800 m from `tower` at mid-height, heading at it at 85 kt, and flies `seconds` with no pilot input.
-    public static func towerApproach(city: CityPackage, tower: Landmark, seconds: Double) throws -> Result {
+    public static func towerApproach(city: CityPackage, tower: Landmark, seconds: Double,
+                                     tuning: FlightTuning = FlightTuning()) throws -> Result {
         let dE = tower.east, dN = tower.north
         let len = (dE * dE + dN * dN).squareRoot()
         let ux = dE / len, uy = dN / len
         let start = FlightState(east: tower.east - 800 * ux, north: tower.north - 800 * uy,
                                 altitude: tower.heightM / 2, heading: atan2(ux, uy), speed: 85 * FlightTuning.knotsToMetresPerSecond)
-        return fly(start: start, control: ControlInput(throttle: 0.5), city: city, seconds: seconds)
+        return fly(start: start, control: ControlInput(throttle: 0.5), city: city, seconds: seconds, tuning: tuning)
     }
 
     /// Flies a fixed control from `start` and collects the statistics.
-    public static func fly(start: FlightState, control: ControlInput, city: CityPackage, seconds: Double) -> Result {
-        let tuning = FlightTuning()
+    public static func fly(start: FlightState, control: ControlInput, city: CityPackage, seconds: Double,
+                           tuning: FlightTuning = FlightTuning()) -> Result {
         var sim = Simulation(start: start, tuning: tuning)
         var r = Result()
         let extent = city.manifest.extentM
@@ -80,9 +81,8 @@ func buildingNear(_ s: FlightState, city: CityPackage) -> Double {
 extension FlightScript {
     /// Flies a cruise route on the autopilot for `seconds`, from the route's first sample.
     /// `onStep`, when given, is called after each fixed step with the new state and the simulated time.
-    public static func routeFlight(city: CityPackage, route: Route, seconds: Double,
+    public static func routeFlight(city: CityPackage, route: Route, seconds: Double, tuning: FlightTuning = FlightTuning(),
                                    onStep: ((FlightState, Double) -> Void)? = nil) -> Result {
-        let tuning = FlightTuning()
         let a = route.samples[0], b = route.samples[1]
         let start = FlightState(east: a.east, north: a.north, altitude: a.altitude,
                                 heading: atan2(b.east - a.east, b.north - a.north), speed: a.speed)

@@ -31,7 +31,7 @@ struct KeyLegendView: View {
                     Text(group.title).opacity(0.7)
                     ForEach(group.entries, id: \.key) { entry in
                         let idle = entry.manualOnly && model.hud.cruising
-                        Text("\(entry.key)  \(entry.label)" + (idle ? "  (MANUAL ONLY)" : ""))
+                        Text(KeyLegend.rowText(entry, pad: model.padLegend, idle: idle))
                             .opacity(idle ? 0.55 : 1)
                     }
                 }

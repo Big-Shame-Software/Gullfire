@@ -3,6 +3,8 @@ import Foundation
 public enum PackageError: Error, Equatable {
     case unsupportedFormat(Int)
     case sizeMismatch(file: String, expected: Int, actual: Int)
+    /// A terrain manifest whose `terrainLines` table is missing, too long, or out of step with lines.bin or the tiles.
+    case badTerrainLines
 }
 
 /// A city package opened read-only. The binary files are memory-mapped, so the system can
@@ -13,6 +15,82 @@ public struct CityPackage: Sendable {
     public let solids: Data
     public let lines: Data
     public let obstacles: Data
+    /// Terrain packages only (nil for cities): points.bin, the dot field (16 bytes per point: x, y, z, size), and mappoints.bin,
+    /// the corner map's field. Memory-mapped like the other files.
+    public let points: Data?
+    public let mapPoints: Data?
+
+    /// True for a terrain package (`kind` "terrain", format 2), which `openTerrain` opens.
+    public var isTerrain: Bool { manifest.kind == "terrain" }
+
+    init(directory: URL, manifest: Manifest, solids: Data, lines: Data, obstacles: Data,
+         points: Data? = nil, mapPoints: Data? = nil) {
+        self.directory = directory
+        self.manifest = manifest
+        self.solids = solids
+        self.lines = lines
+        self.obstacles = obstacles
+        self.points = points
+        self.mapPoints = mapPoints
+    }
+
+    /// Opens a terrain package (written by `gullfire-pack terrain`): format 2, `kind` "terrain". Maps the same files as `open`,
+    /// plus points.bin and mappoints.bin, each checked against its `files` entry (16 bytes per point).
+    public static func openTerrain(directory: URL) throws -> CityPackage {
+        let manifest = try JSONDecoder().decode(Manifest.self,
+                                                from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
+        guard manifest.formatVersion == 2, manifest.kind == "terrain" else {
+            throw PackageError.unsupportedFormat(manifest.formatVersion)
+        }
+        let solids = try Data(contentsOf: directory.appendingPathComponent("solids.bin"), options: .alwaysMapped)
+        let lines = try Data(contentsOf: directory.appendingPathComponent("lines.bin"), options: .alwaysMapped)
+        let obstacles = try Data(contentsOf: directory.appendingPathComponent("obstacles.bin"), options: .alwaysMapped)
+        let expectedSolids = manifest.solidTriangleCount * 3 * 12
+        guard solids.count == expectedSolids else {
+            throw PackageError.sizeMismatch(file: "solids.bin", expected: expectedSolids, actual: solids.count)
+        }
+        let expectedLines = manifest.segmentCount * 24
+        guard lines.count == expectedLines else {
+            throw PackageError.sizeMismatch(file: "lines.bin", expected: expectedLines, actual: lines.count)
+        }
+        let expectedObstacles = manifest.obstacleGrid.cols * manifest.obstacleGrid.rows * 4
+        guard obstacles.count == expectedObstacles else {
+            throw PackageError.sizeMismatch(file: "obstacles.bin", expected: expectedObstacles, actual: obstacles.count)
+        }
+        // The terrain line table: 1 to 5 groups (the renderer keeps runs for at most `LineGroup`'s five), each inside lines.bin,
+        // and every tile with one range per group, inside its group.
+        let groups = manifest.terrainLines ?? []
+        guard (1...LineGroup.allCases.count).contains(groups.count),
+              groups.allSatisfy({ $0.first >= 0 && $0.count >= 0 && $0.first + $0.count <= manifest.segmentCount }),
+              (manifest.tiles?.entries ?? []).allSatisfy({ entry in
+                  entry.lines.count == groups.count && zip(entry.lines, groups).allSatisfy { range, group in
+                      range.first >= group.first && range.count >= 0 && range.first + range.count <= group.first + group.count
+                  }
+              })
+        else { throw PackageError.badTerrainLines }
+        func points(_ name: String) throws -> Data {
+            let count = manifest.files.first { $0.name == name }?.count ?? 0
+            let data = try Data(contentsOf: directory.appendingPathComponent(name), options: .alwaysMapped)
+            guard data.count == count * 16 else {
+                throw PackageError.sizeMismatch(file: name, expected: count * 16, actual: data.count)
+            }
+            return data
+        }
+        return CityPackage(directory: directory, manifest: manifest, solids: solids, lines: lines, obstacles: obstacles,
+                           points: try points("points.bin"), mapPoints: try points("mappoints.bin"))
+    }
+
+    /// Opens either kind of map: reads the manifest once, then format 1 goes to `open` and format 2 terrain to `openTerrain`.
+    /// Anything else throws `unsupportedFormat`.
+    public static func openMap(directory: URL) throws -> CityPackage {
+        let manifest = try JSONDecoder().decode(Manifest.self,
+                                                from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
+        switch manifest.formatVersion {
+        case 1: return try open(directory: directory)
+        case 2 where manifest.kind == "terrain": return try openTerrain(directory: directory)
+        default: throw PackageError.unsupportedFormat(manifest.formatVersion)
+        }
+    }
 
     public static func open(directory: URL) throws -> CityPackage {
         let manifest = try JSONDecoder().decode(Manifest.self,

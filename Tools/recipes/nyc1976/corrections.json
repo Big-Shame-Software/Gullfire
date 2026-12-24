@@ -1450,6 +1450,45 @@
    "status": "estimate",
    "reason": "neighbour_floor_equivalent_times_3_5_m"
   },
+  "373634": {
+   "operation": "update",
+   "target": {
+    "layer": "current",
+    "doitt_id": "373634"
+   },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "373634:part:base-01",
+     "373634:part:tier-01-1",
+     "373634:part:tier-01-2",
+     "373634:part:tier-01-3",
+     "373634:part:tier-02-1",
+     "373634:part:tier-02-2",
+     "373634:part:tier-02-3",
+     "373634:part:tier-03",
+     "373634:part:tier-04",
+     "373634:part:tier-05",
+     "373634:part:tier-06",
+     "373634:part:tier-07",
+     "373634:part:tier-08",
+     "373634:part:tier-09",
+     "373634:part:tier-10",
+     "373634:part:tier-11",
+     "373634:part:tier-12",
+     "373634:part:tier-13",
+     "373634:part:tier-14",
+     "373634:part:tier-15",
+     "373634:part:civic-fame"
+    ]
+   },
+   "source": [
+    "https://www.openstreetmap.org/way/214744070"
+   ],
+   "status": "estimate",
+   "method": "stacked parts: OpenStreetMap building:part outlines and heights",
+   "reason": "The wings, the tower tiers and the Civic Fame finial, instead of one prism to the roof."
+  },
   "398448": {
    "operation": "update",
    "target": {
@@ -1464,6 +1503,40 @@
     "review of the reference build"
    ],
    "status": "estimate"
+  },
+  "401853": {
+   "operation": "update",
+   "target": {
+    "layer": "current",
+    "doitt_id": "401853"
+   },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "401853:part:base-01",
+     "401853:part:tier-01",
+     "401853:part:tier-02",
+     "401853:part:tier-03",
+     "401853:part:tier-04",
+     "401853:part:tier-05",
+     "401853:part:tier-06",
+     "401853:part:tier-07",
+     "401853:part:tier-08",
+     "401853:part:tier-09",
+     "401853:part:tier-10",
+     "401853:part:tier-11-1",
+     "401853:part:tier-11-2",
+     "401853:part:tier-11-3"
+    ]
+   },
+   "source": [
+    "https://www.openstreetmap.org/way/75363809",
+    "https://s-media.nyc.gov/agencies/lpc/lp/1273.pdf#page=17",
+    "https://npgallery.nps.gov/AssetDetail/6dc5a47d-3a9d-4775-b94d-ebcbabe694b0"
+   ],
+   "status": "estimate",
+   "method": "stacked parts: OpenStreetMap building:part outlines and heights; the top at the published 792 ft",
+   "reason": "The 1913 base, shaft, corner turrets and pyramidal crown to 792 ft, instead of one prism to the roof."
   },
   "40752": {
    "operation": "update",
@@ -1632,6 +1705,134 @@
    "status": "sourced",
    "reason": "Address confirmed by DOB disclosure. Owner identifies it as an original 1930s skyscraper; the period stepped masonry mass survives."
   },
+  "464793": {
+   "operation": "update",
+   "target": {
+    "layer": "current",
+    "doitt_id": "464793"
+   },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "464793:part:base-01",
+     "464793:part:base-02",
+     "464793:part:base-03",
+     "464793:part:base-04",
+     "464793:part:base-05",
+     "464793:part:base-06",
+     "464793:part:base-07",
+     "464793:part:base-08",
+     "464793:part:base-09",
+     "464793:part:base-10",
+     "464793:part:base-11",
+     "464793:part:base-12",
+     "464793:part:base-13",
+     "464793:part:tier-01",
+     "464793:part:tier-02",
+     "464793:part:tier-03",
+     "464793:part:tier-04",
+     "464793:part:tier-05",
+     "464793:part:tier-06",
+     "464793:part:tier-07",
+     "464793:part:tier-08",
+     "464793:part:tier-09",
+     "464793:part:tier-10",
+     "464793:part:tier-11",
+     "464793:part:tier-12",
+     "464793:part:tier-13",
+     "464793:part:tier-14",
+     "464793:part:tier-15",
+     "464793:part:tier-16",
+     "464793:part:tier-17",
+     "464793:part:tier-18",
+     "464793:part:tier-19",
+     "464793:part:tier-20",
+     "464793:part:tier-21",
+     "464793:part:tier-22",
+     "464793:part:tier-23",
+     "464793:part:tier-24",
+     "464793:part:tier-25",
+     "464793:part:tier-26",
+     "464793:part:tier-27",
+     "464793:part:tier-28",
+     "464793:part:tier-29",
+     "464793:part:tier-30",
+     "464793:part:tier-31",
+     "464793:part:tier-32",
+     "464793:part:tier-33",
+     "464793:part:tier-34",
+     "464793:part:tier-35",
+     "464793:part:tier-36",
+     "464793:part:tier-37-1",
+     "464793:part:tier-37-2",
+     "464793:part:tier-37-3",
+     "464793:part:tier-38",
+     "464793:part:tier-39",
+     "464793:part:tier-40",
+     "464793:part:tier-41",
+     "464793:part:tier-42",
+     "464793:part:tier-43",
+     "464793:part:tier-44",
+     "464793:part:tier-45",
+     "464793:part:tier-46-1",
+     "464793:part:tier-46-2",
+     "464793:part:tier-46-3",
+     "464793:part:tier-47-1",
+     "464793:part:tier-47-2",
+     "464793:part:tier-47-3",
+     "464793:part:tier-48-1",
+     "464793:part:tier-48-2",
+     "464793:part:tier-48-3",
+     "464793:part:tier-49-1",
+     "464793:part:tier-49-2",
+     "464793:part:tier-49-3",
+     "464793:part:tier-50-1",
+     "464793:part:tier-50-2",
+     "464793:part:tier-50-3",
+     "464793:part:tier-51-1",
+     "464793:part:tier-51-2",
+     "464793:part:tier-51-3",
+     "464793:part:tier-52-1",
+     "464793:part:tier-52-2",
+     "464793:part:tier-52-3",
+     "464793:part:tier-53-1",
+     "464793:part:tier-53-2",
+     "464793:part:tier-53-3",
+     "464793:part:tier-54-1",
+     "464793:part:tier-54-2",
+     "464793:part:tier-54-3",
+     "464793:part:tier-55-1",
+     "464793:part:tier-55-2",
+     "464793:part:tier-55-3",
+     "464793:part:tier-56-1",
+     "464793:part:tier-56-2",
+     "464793:part:tier-56-3",
+     "464793:part:tier-57-1",
+     "464793:part:tier-57-2",
+     "464793:part:tier-57-3",
+     "464793:part:tier-58-1",
+     "464793:part:tier-58-2",
+     "464793:part:tier-58-3",
+     "464793:part:tier-59-1",
+     "464793:part:tier-59-2",
+     "464793:part:tier-59-3",
+     "464793:part:tier-60",
+     "464793:part:tier-61",
+     "464793:part:tier-62",
+     "464793:part:tier-63",
+     "464793:part:tier-64",
+     "464793:part:tier-65",
+     "464793:part:needle"
+    ]
+   },
+   "source": [
+    "https://www.openstreetmap.org/way/42500770",
+    "https://s-media.nyc.gov/agencies/lpc/lp/0992.pdf"
+   ],
+   "status": "estimate",
+   "method": "stacked parts: OpenStreetMap building:part outlines and heights; the arched crown sliced into nested tiers",
+   "reason": "The 1930 setbacks, the stepped crown and the needle, instead of one prism to the roof."
+  },
   "46654": {
    "operation": "update",
    "target": {
@@ -1732,6 +1933,53 @@
    ],
    "status": "estimate",
    "reason": "tax_block_median"
+  },
+  "534814": {
+   "operation": "update",
+   "target": {
+    "layer": "current",
+    "doitt_id": "534814"
+   },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "534814:part:base-01",
+     "534814:part:base-02",
+     "534814:part:base-03",
+     "534814:part:base-04",
+     "534814:part:base-05",
+     "534814:part:base-06",
+     "534814:part:base-07",
+     "534814:part:base-08",
+     "534814:part:base-09",
+     "534814:part:base-10",
+     "534814:part:base-11",
+     "534814:part:base-12",
+     "534814:part:base-13",
+     "534814:part:base-14",
+     "534814:part:base-15",
+     "534814:part:base-16",
+     "534814:part:base-17",
+     "534814:part:base-18",
+     "534814:part:base-19",
+     "534814:part:base-20",
+     "534814:part:base-21",
+     "534814:part:base-22",
+     "534814:part:base-23",
+     "534814:part:base-24",
+     "534814:part:base-25",
+     "534814:part:base-26",
+     "534814:part:tier-01",
+     "534814:part:tier-02",
+     "534814:part:tier-03"
+    ]
+   },
+   "source": [
+    "https://www.openstreetmap.org/way/265947366"
+   ],
+   "status": "estimate",
+   "method": "stacked parts: OpenStreetMap building:part outlines and heights",
+   "reason": "The lower shoulders, the setbacks and the upper tiers, instead of one prism to the roof."
   },
   "541660": {
    "operation": "update",
@@ -1996,6 +2244,31 @@
    "status": "sourced",
    "reason": "The City disclosure ties the footprint lot to 99 Wall. Art Deco 1930s tower was later converted. Avoid conflating it with 101 Wall across the old lot line."
   },
+  "737469": {
+   "operation": "update",
+   "target": {
+    "layer": "current",
+    "doitt_id": "737469"
+   },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "737469:part:base-01",
+     "737469:part:tier-01",
+     "737469:part:tier-02",
+     "737469:part:tier-03",
+     "737469:part:tier-04",
+     "737469:part:tier-05",
+     "737469:part:tier-06"
+    ]
+   },
+   "source": [
+    "https://www.openstreetmap.org/way/137885993"
+   ],
+   "status": "sourced",
+   "method": "stacked parts: OpenStreetMap building:part outlines and heights",
+   "reason": "The lower masses, the setbacks and the upper tiers, instead of one prism to the roof."
+  },
   "740003": {
    "operation": "update",
    "target": {
@@ -2062,6 +2335,40 @@
    "status": "estimate",
    "reason": "neighbour_floor_equivalent_times_3_5_m"
   },
+  "778052": {
+   "operation": "update",
+   "target": {
+    "layer": "current",
+    "doitt_id": "778052"
+   },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "778052:part:base",
+     "778052:part:tier-075",
+     "778052:part:tier-090",
+     "778052:part:tier-115",
+     "778052:part:tier-255",
+     "778052:part:tier-290",
+     "778052:part:tier-310",
+     "778052:part:deck-320",
+     "778052:part:mast-base",
+     "778052:part:mast",
+     "778052:part:antenna"
+    ]
+   },
+   "source": [
+    "https://www.openstreetmap.org/way/34633854",
+    "https://www.openstreetmap.org/relation/10872054",
+    "https://s-media.nyc.gov/agencies/lpc/lp/2000.pdf#page=16",
+    "https://www.esbnyc.com/observation-decks",
+    "https://www.esbnyc.com/about/history",
+    "https://www.worldradiohistory.com/Archive-All-BC-Engineering/BE/60s/BE-1967-08.pdf#page=30"
+   ],
+   "status": "estimate",
+   "method": "stacked parts: OpenStreetMap building:part outlines and tier heights; period mast top and antenna tip",
+   "reason": "The 1931 setbacks, the mooring mast and the late-1976 broadcast antenna (tip 1,472 ft), instead of one prism to the roof."
+  },
   "77845": {
    "operation": "update",
    "target": {
@@ -2071,11 +2378,50 @@
    "values": {
     "name": "Bank of Manhattan Building"
    },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "77845:part:base-01",
+     "77845:part:base-02",
+     "77845:part:base-03",
+     "77845:part:base-04",
+     "77845:part:base-05",
+     "77845:part:base-06",
+     "77845:part:base-07",
+     "77845:part:base-08",
+     "77845:part:base-09",
+     "77845:part:base-10",
+     "77845:part:base-11",
+     "77845:part:base-12",
+     "77845:part:base-13",
+     "77845:part:base-14",
+     "77845:part:base-15",
+     "77845:part:base-16",
+     "77845:part:tier-01",
+     "77845:part:tier-02",
+     "77845:part:tier-03",
+     "77845:part:tier-04",
+     "77845:part:tier-05",
+     "77845:part:tier-06",
+     "77845:part:tier-07",
+     "77845:part:tier-08",
+     "77845:part:tier-09",
+     "77845:part:tier-10",
+     "77845:part:tier-11-1",
+     "77845:part:tier-11-2",
+     "77845:part:tier-11-3",
+     "77845:part:tier-12",
+     "77845:part:tip"
+    ]
+   },
    "source": [
-    "https://architecturaltrust.org/wp-content/uploads/2013/06/Report_NR_Wall_Street.pdf#page=76"
+    "https://architecturaltrust.org/wp-content/uploads/2013/06/Report_NR_Wall_Street.pdf#page=76",
+    "https://www.openstreetmap.org/way/278042253",
+    "https://www.skyscraper.org/tallest-towers/40-wall-street/"
    ],
-   "status": "sourced",
-   "reason": "The National Register documents the original bank name. The period name makes the label eligible."
+   "status": "estimate",
+   "reason": "The National Register documents the original bank name. The period name makes the label eligible. The setbacks and the pyramidal crown with its tip at 927 ft replace the single prism.",
+   "method": "stacked parts: OpenStreetMap building:part outlines and heights; the pyramidal crown sliced into nested tiers"
   },
   "786617": {
    "operation": "update",
@@ -2205,6 +2551,39 @@
    ],
    "status": "sourced",
    "reason": "2010 pre-renovation City survey specifies 412 ft with no tower setbacks. Owner dates the tower to 1968 and confirms the recent additions are on its base floors."
+  },
+  "923506": {
+   "operation": "update",
+   "target": {
+    "layer": "current",
+    "doitt_id": "923506"
+   },
+   "parts": {
+    "asset": "geometry/parts.geojson",
+    "ids": [
+     "923506:part:base-01",
+     "923506:part:tier-01",
+     "923506:part:tier-02",
+     "923506:part:tier-03",
+     "923506:part:tier-04",
+     "923506:part:tier-05",
+     "923506:part:tier-06",
+     "923506:part:tier-07",
+     "923506:part:tier-08",
+     "923506:part:tier-09",
+     "923506:part:tier-10",
+     "923506:part:tier-11",
+     "923506:part:tier-12",
+     "923506:part:tier-13"
+    ]
+   },
+   "source": [
+    "https://www.openstreetmap.org/way/487519790",
+    "https://s-media.nyc.gov/agencies/lpc/lp/2505.pdf#page=2"
+   ],
+   "status": "sourced",
+   "method": "stacked parts: OpenStreetMap building:part outlines and heights",
+   "reason": "The slab with its low west end and setback shoulders, instead of one prism to the roof."
   },
   "950026": {
    "operation": "update",

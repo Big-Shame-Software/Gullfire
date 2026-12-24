@@ -10,7 +10,31 @@ func fail(_ message: String, status: Int32) -> Never {
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count == 2 || arguments.count == 3 else { fail("usage: gullfire-pack <city-directory> | gullfire-pack labels <city-directory> | gullfire-pack routes <city-directory> | gullfire-pack loops <city-directory>", status: 2) }
+let usage = "usage: gullfire-pack <city-directory> | gullfire-pack terrain <raw-directory> <output-directory> | gullfire-pack labels <city-directory> | gullfire-pack routes <city-directory> | gullfire-pack loops <city-directory>"
+if arguments.count >= 2, arguments[1] == "terrain" {
+    // The terrain packer: <raw-directory> holds height.f32 and height.json; the package is written into <output-directory>.
+    guard arguments.count == 4 else { fail(usage, status: 2) }
+    let raw = URL(fileURLWithPath: arguments[2], isDirectory: true)
+    let out = URL(fileURLWithPath: arguments[3], isDirectory: true)
+    let started = Date()
+    do {
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let m = try TerrainWriter.write(rawDirectory: raw, outputDirectory: out, report: { print($0) })
+        let seconds = Date().timeIntervalSince(started)
+        let g = m.obstacleGrid
+        func bytes(_ name: String) -> Int { m.files.first { $0.name == name }?.bytes ?? 0 }
+        print("grid \(g.cols + 1) x \(g.rows + 1) posts at \(g.cellSizeM) m")
+        print("solids \(m.solidTriangleCount) triangles, \(bytes("solids.bin")) bytes")
+        print("lines \(m.segmentCount) segments: " + (m.terrainLines ?? []).map { "\($0.name) \($0.count)" }.joined(separator: ", "))
+        print("points \(bytes("points.bin") / 16), mappoints \(bytes("mappoints.bin") / 16)")
+        print("height range \(m.heightRange?.min ?? 0) to \(m.heightRange?.max ?? 0) m, datumOffsetM \(m.datumOffsetM ?? 0), ceilingM \(m.ceilingM ?? 0)")
+        print(String(format: "time %.1f s", seconds))
+    } catch {
+        fail("gullfire-pack terrain: \(error)", status: 1)
+    }
+    exit(0)
+}
+guard arguments.count == 2 || arguments.count == 3 else { fail(usage, status: 2) }
 
 if arguments[1] == "routes" {
     // The River loop and its altitude profile. Reads the chains and the obstacle grid.

@@ -71,6 +71,9 @@ public enum RouteChecker {
             let near = stretchOf(p)
             let owner: AssemblyOwner = near.map { .run($0) } ?? waypointOwner(p)
 
+            if a > js.ceiling - 20 {
+                fails.append(RouteFailure(owner: owner, message: String(format: "sample %d: %.0f m is above the map's ceiling", i, a)))
+            }
             if !(js.minEast < p.x && p.x < js.maxEast && js.minNorth < p.y && p.y < js.maxNorth) {
                 fails.append(RouteFailure(owner: owner, message: "sample \(i) outside the inner box"))
                 altPrev = a
@@ -99,8 +102,9 @@ public enum RouteChecker {
         }
 
         // Stretch length: the climb out of a stretch and the descent into it are flown along the street.
+        // On terrain the assembler raises the profile to every join's end, so a stretch never has too little length for the ramps.
         let joinCount = plan.joins.count
-        if joinCount > 0 {
+        if joinCount > 0 && s.ground.isFlat {
             for (i, planned) in plan.stretches.enumerated() {
                 let climb = max(0, (plan.joins[i % joinCount].startAlt - s.altitude) / planGradient)
                 let descend = max(0, (plan.joins[(i - 1 + joinCount) % joinCount].endAlt - s.altitude) / planGradient)

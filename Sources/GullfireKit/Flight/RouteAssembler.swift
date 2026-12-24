@@ -49,9 +49,47 @@ public struct PlannedStretch: Sendable, Equatable {
     }
 }
 
+/// Where the ground is, for the endless walker. Cities are flat: the ground is the constant 0, and every rule that adds
+/// the ground height adds the literal 0.0, so a city's arithmetic is exactly what it was. A terrain package's ground is its
+/// obstacle grid (D-0095), read as the highest of the cell and its eight neighbours, so an altitude planned over a point
+/// never dips into a cell the nearest-cell reader could pick instead.
+public struct GroundModel: Sendable {
+    private let source: (any ObstacleSource)?
+    private let cell: Double
+
+    private init(source: (any ObstacleSource)?, cell: Double) {
+        self.source = source
+        self.cell = cell
+    }
+
+    /// 0 everywhere. Every city, and the default.
+    public static let flat = GroundModel(source: nil, cell: 0)
+
+    /// The obstacle grid of a terrain package, with its cell size.
+    public static func terrain(_ obstacles: ObstacleSource, cellSize: Double) -> GroundModel {
+        GroundModel(source: obstacles, cell: cellSize)
+    }
+
+    public var isFlat: Bool { source == nil }
+
+    /// Metres of ground at a point (0 when flat).
+    public func height(east: Double, north: Double) -> Double {
+        guard let source else { return 0.0 }
+        var out = 0.0
+        for dr in -1...1 {
+            for dc in -1...1 {
+                out = max(out, Double(source.height(east: east + Double(dc) * cell, north: north + Double(dr) * cell)))
+            }
+        }
+        return out
+    }
+
+    public func height(_ p: SIMD2<Double>) -> Double { height(east: p.x, north: p.y) }
+}
+
 /// The speeds and altitudes the route is assembled with (the generator's command-line defaults).
 public struct AssemblySettings: Sendable {
-    /// Metres above ground for the stretches.
+    /// Metres above ground for the stretches (on terrain, above the local ground; see `ground`).
     public var altitude: Double
     /// Knots flown along the stretches.
     public var speedKt: Double
@@ -61,8 +99,12 @@ public struct AssemblySettings: Sendable {
     public var margin: Double
     /// Metres either side of the centre line that the corridor check covers.
     public var halfwidth: Double
+    /// The ground the stretches are flown above. Flat (0) unless a terrain package says otherwise.
+    public var ground: GroundModel
 
-    public init(altitude: Double, speedKt: Double, joinSpeedKt: Double, margin: Double, halfwidth: Double) {
+    public init(altitude: Double, speedKt: Double, joinSpeedKt: Double, margin: Double, halfwidth: Double,
+                ground: GroundModel = .flat) {
+        self.ground = ground
         self.altitude = altitude
         self.speedKt = speedKt
         self.joinSpeedKt = joinSpeedKt
@@ -71,6 +113,15 @@ public struct AssemblySettings: Sendable {
     }
 
     public static let standard = AssemblySettings(altitude: 15, speedKt: 40, joinSpeedKt: 60, margin: 10, halfwidth: 6)
+
+    /// Metres above the ground a stretch is flown on terrain: well clear of the 25 m cells' small features, and of the 15 m floor.
+    public static let terrainHeight = 100.0
+
+    /// A terrain package's stretches: `terrainHeight` above the ground (the obstacle grid), the same speeds, margin and corridor.
+    public static func terrain(for city: CityPackage) -> AssemblySettings {
+        AssemblySettings(altitude: terrainHeight, speedKt: 40, joinSpeedKt: 60, margin: 10, halfwidth: 6,
+                         ground: .terrain(city, cellSize: city.manifest.obstacleGrid.cellSizeM))
+    }
 }
 
 /// What a waypoint belongs to: a stretch (by its index in the sequence) or a join after it.
@@ -108,6 +159,9 @@ public struct RoutePlan: Sendable {
 public enum RouteAssembler {
     /// Waypoints every 25 m along each stretch; the join path points between them.
     static let waypointSpacing = 25.0
+    /// The steepest step the terrain profile is smoothed to: 75 percent of the plan gradient, so the route's samples (the spline
+    /// between waypoints is not straight, and its altitude goes with the spline parameter) stay under the checker's limit.
+    static let terrainGradient = 0.75 * JoinBuilder.planGradient
 
     public static func assemble(_ seq: [PlannedStretch], joins: [Join], settings s: AssemblySettings) -> Assembly {
         var out = Assembly(waypoints: [], owners: [])
@@ -131,15 +185,22 @@ public enum RouteAssembler {
             }
             if let last = t.last, length - last > 1.0 { t.append(length) }
 
-            for s0 in t {
+            let profile = s.ground.isFlat ? [] : terrainProfile(t, xs: xs, ys: ys, d: d, settings: s)
+            for (k, s0) in t.enumerated() {
                 let east = interpolate(s0, d, xs)
                 let north = interpolate(s0, d, ys)
                 var alt = s.altitude
+                if !s.ground.isFlat {
+                    // On terrain: the ground-following profile. The joins and the stretches meet at different heights, so the whole
+                    // loop is smoothed (raise only) after it is assembled; see below.
+                    alt = profile[k]
+                } else {
                 if descend > 0 && s0 < descend {
                     alt = s.altitude + (joinIn.endAlt - s.altitude) * (1 - s0 / descend)
                 }
                 if climb > 0 && s0 > length - climb {
                     alt = max(alt, s.altitude + (joinOut.startAlt - s.altitude) * (s0 - (length - climb)) / climb)
+                }
                 }
                 out.waypoints.append(Waypoint(east: east, north: north, alt: alt, speedKt: s.speedKt))
                 out.owners.append(.run(i))
@@ -154,7 +215,28 @@ public enum RouteAssembler {
                 }
             }
         }
+        // On terrain a stretch's profile follows the ground and a join's follows its own path, so they need not meet at one height.
+        // Raise (never lower) every waypoint round the closed loop until each step is within the plan gradient: a join's end is
+        // lifted to the stretch it lands on, or the stretch's start to the join, and the climb begins early enough to be flown.
+        if !s.ground.isFlat && out.waypoints.count >= 2 {
+            ProfileRepair.smoothWaypoints(&out.waypoints, gradient: terrainGradient)
+        }
         return out
+    }
+
+    /// The altitude a stretch is flown at on terrain, at each station `t` (metres along it): the ground there plus the stretch
+    /// height, raised (never lowered) so that no step between stations is steeper than the plan gradient. A climb therefore
+    /// starts early enough to be flown, and a descent is no faster than the aircraft descends.
+    static func terrainProfile(_ t: [Double], xs: [Double], ys: [Double], d: [Double], settings s: AssemblySettings) -> [Double] {
+        var alt = t.map { s0 in
+            s.ground.height(east: interpolate(s0, d, xs), north: interpolate(s0, d, ys)) + s.altitude
+        }
+        let n = alt.count
+        guard n > 1 else { return alt }
+        let g = terrainGradient
+        for k in 1..<n { alt[k] = max(alt[k], alt[k - 1] - g * (t[k] - t[k - 1])) }
+        for k in stride(from: n - 2, through: 0, by: -1) { alt[k] = max(alt[k], alt[k + 1] - g * (t[k + 1] - t[k])) }
+        return alt
     }
 
     /// Cumulative distance along a polyline, starting at 0.
@@ -194,5 +276,19 @@ extension JoinSettings {
                             cellSize: manifest.obstacleGrid.cellSizeM,
                             minEast: e.minEast + margin, maxEast: e.maxEast - margin,
                             minNorth: e.minNorth + margin, maxNorth: e.maxNorth - margin)
+    }
+}
+
+extension JoinSettings {
+    /// The settings for a terrain package: the same box as `standard(for:)`, joins flown `AssemblySettings.terrainHeight` above
+    /// the ground at least, no more than 300 m above it, a climb out of the stretch height of 400 m of street (as on cities),
+    /// and the map's own ceiling (`FlightTuning.forMap`) as the top.
+    public static func terrain(for city: CityPackage) -> JoinSettings {
+        var s = standard(for: city.manifest)
+        s.altitude = AssemblySettings.terrainHeight
+        s.maxTop = 300
+        s.ground = .terrain(city, cellSize: city.manifest.obstacleGrid.cellSizeM)
+        s.ceiling = FlightTuning.forMap(city.manifest).ceiling
+        return s
     }
 }

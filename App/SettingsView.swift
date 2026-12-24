@@ -90,7 +90,8 @@ struct MapsSettingsTab: View {
                     Text("No maps installed yet.")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(model.catalog) { entry in
+                    // Parked Country maps (D-0115) are not listed.
+                    ForEach(model.catalog.filter { AppModel.countryMapsEnabled || $0.family == .town }) { entry in
                         LabeledContent(model.recipes.displayName(forFolder: entry.directory.lastPathComponent)) {
                             Text("\(Int(entry.areaKm2.rounded()).formatted()) km², \(ByteCountFormatter.string(fromByteCount: entry.sizeOnDiskBytes, countStyle: .file)) on disk")
                                 .foregroundStyle(.secondary)

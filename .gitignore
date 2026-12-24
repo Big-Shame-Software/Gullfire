@@ -17,3 +17,6 @@ Spikes/spike_1_4/
 Spikes/spike_1_5/
 Spikes/**/*.wav
 Spikes/midiloop/out/judge/features*.json
+
+# Downloaded terrain source files (GeoTIFF tiles), fetched by Tools/fetch_terrain.py: never tracked
+TerrainSources/

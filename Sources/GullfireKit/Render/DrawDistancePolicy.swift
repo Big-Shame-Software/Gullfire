@@ -22,4 +22,11 @@ public enum DrawDistancePolicy {
     public static func applies(areaKm2 area: Double, segments count: Int) -> Bool {
         distance(areaKm2: area, segments: count) != nil
     }
+
+    /// The draw distance for a terrain map: exempt from the area rule (a terrain map is large but cheap per square kilometre),
+    /// but the segment rule and the override are as for a city.
+    public static func terrainDistance(segments count: Int, override: Float? = nil) -> Float? {
+        if let override { return override > 0 ? override : nil }
+        return count > segments ? metres : nil
+    }
 }

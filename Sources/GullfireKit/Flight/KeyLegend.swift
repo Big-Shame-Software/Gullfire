@@ -102,6 +102,23 @@ public enum KeyLegend {
     /// Flight ▸ Save Plan…: a menu shortcut too (⌘S), listed in the FLIGHT group beside Start Screen and not an action key. Plain S stays pitch.
     public static let savePlanKey = "⌘" + SavePlan.shortcutKey.uppercased()
 
+    /// The controller's name for each legend row it maps (by `Entry.key`). Words, not ✕ △: the legend's monospaced font has no ✕ or △.
+    public static let padNames: [String: String] = [
+        "W S": "L STICK", "A D": "L STICK", "Q E": "L1 R1", "SHIFT CTRL": "R2 L2",
+        "SPACE": "CROSS", "R": "CIRCLE", "C": "SQUARE", "U": "TRIANGLE",
+        "T V": "D-PAD UP DOWN", "TAB": "D-PAD LEFT", "L": "D-PAD RIGHT",
+        "Z": "OPTIONS", "K": "CREATE", "H": "TOUCHPAD",
+    ]
+
+    /// One legend row's text. With no controller it is exactly what the legend has always drawn; with a DualSense the row it maps
+    /// gets the controller's name in brackets after the label.
+    public static func rowText(_ entry: Entry, pad: Bool, idle: Bool) -> String {
+        var text = "\(entry.key)  \(entry.label)"
+        if pad, let name = padNames[entry.key] { text += "  [\(name)]" }
+        if idle { text += "  (MANUAL ONLY)" }
+        return text
+    }
+
     public static let groups: [Group] = [
         Group(title: "FLY", entries: [
             Entry(key: "W S", label: "PITCH", manualOnly: true),

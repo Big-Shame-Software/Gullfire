@@ -33,7 +33,6 @@ public struct BSSDebugCommands<Items: View>: Commands {
     private let appName: String
     private let bundleID: String
     private let defaults: UserDefaults
-    private let link: ProjectFolderLink
     private let scratch: ScratchActions?
     private let screenshot: (@MainActor () -> Void)?
     private let items: Items
@@ -46,7 +45,6 @@ public struct BSSDebugCommands<Items: View>: Commands {
         self.appName = appName
         self.bundleID = bundleID
         self.defaults = defaults
-        self.link = ProjectFolderLink(appName: appName, defaults: defaults)
         self.scratch = scratch
         self.screenshot = screenshot
         self.items = items()
@@ -73,8 +71,6 @@ public struct BSSDebugCommands<Items: View>: Commands {
             }
             Divider()
             Button("Reset Settings…") { resetSettings() }
-            Button("Show Problem Reports in Finder") { showReports() }
-                .disabled(!link.isLinked)
             if !(items is EmptyView) {
                 Divider()
                 items
@@ -103,24 +99,16 @@ public struct BSSDebugCommands<Items: View>: Commands {
         NSPasteboard.general.setString(command, forType: .string)
     }
 
-    /// Clears the app's defaults after a confirmation. The source-folder bookmark is kept.
+    /// Clears the app's defaults after a confirmation.
     private func resetSettings() {
         let alert = NSAlert()
         alert.messageText = "Reset \(appName) settings?"
-        alert.informativeText = "This clears the app's preferences. Your linked source folder is kept."
+        alert.informativeText = "This clears the app's preferences."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        for key in defaults.persistentDomain(forName: bundleID)?.keys ?? [:].keys where key != ProjectFolderLink.defaultsKey {
+        for key in defaults.persistentDomain(forName: bundleID)?.keys ?? [:].keys {
             defaults.removeObject(forKey: key)
-        }
-    }
-
-    private func showReports() {
-        try? link.withFolder { folder in
-            let bugs = folder.appending(path: ".statusque").appending(path: "bugs")
-            try FileManager.default.createDirectory(at: bugs, withIntermediateDirectories: true)
-            NSWorkspace.shared.open(bugs)
         }
     }
 }

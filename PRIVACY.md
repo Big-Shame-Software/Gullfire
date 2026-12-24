@@ -1,6 +1,6 @@
 # Privacy
 
-Gullfire 2.0.0. Last updated 2026-12-07.
+Gullfire 2.2.0. Last updated 2026-12-23.
 
 Gullfire does not collect, send or share any information about you. It has no account, no analytics, no crash reports, no advertising and no third-party services. It asks macOS for no special permissions of its own.
 
@@ -8,8 +8,10 @@ Gullfire does not collect, send or share any information about you. It has no ac
 
 - **It never uses the network.** The app makes no connections of its own.
 - **It reads** the maps you built, the flight plans you saved, any music folder, cathedral track or MIDI file you choose in Settings, and a glider model file if you install one. Settings ▸ Maps also reads how much memory this Mac has and how much disk space is free, to show which maps it can build. All of it is read on your Mac and none of it is sent anywhere.
-- **It writes** its own settings, in the app's preferences: your colour scheme, resolution, mouse settings, key-list and music choices, and the paths of the music folder and files you picked. Since 2.0 it also keeps: Simple or Advanced; the start screen's settings (display, pilot, HUD level and key list); whether the boundary globe is shown; the five label switches for each map, under the map's folder name; and the folder path of the map you flew last, so the start screen can open on it.
+- **It writes** its own settings, in the app's preferences: your colour scheme, resolution, mouse settings, key-list and music choices, and the paths of the music folder and files you picked. Since 2.0 it also keeps: Simple or Advanced; the start screen's settings (display, pilot, HUD level and key list); whether the boundary globe is shown; the five label switches for each map, under the map's folder name; and the folder path of the map you flew last, so the start screen can open on it. Since 2.1 it also keeps the start spot you choose for each map: its position and heading, under the map's folder name.
 - **It writes the flight plans you save**, and only those, as small route files in `~/Library/Application Support/Gullfire/Plans/<map folder>/`, one folder for each map, named after the map's own folder. Nothing is written there unless you save a plan, and none of it leaves your Mac. If you ask it to delete a saved plan (⌘⌫ in the route picker, then Return), it moves that plan's file to the Trash.
+- **It writes the landmarks you add**, and only those (since 2.2), as one small file for each map in `~/Library/Application Support/Gullfire/Landmarks/`, named after the map's file name. Each file holds your names and their positions. Nothing is written there unless you add a landmark, and none of it leaves your Mac. Coordinates and map links you type or paste are read on your Mac; nothing is looked up.
+- **It reads a game controller** if one is connected, and sets a DualSense's light bar to the palette colour. It keeps nothing from the controller.
 - **It can add names to a map.** When you open a map that has no names yet and still has the `raw` folder its build kept, the app builds the names from that folder. It writes two files into the map's own folder: `map.bin` and `labels.json`. While it works, it writes them under temporary names ending in `.partial` and removes those when it finishes. If you quit in the middle, it removes them the next time you open that map. It downloads nothing to do this.
 - **It prints diagnostic lines to the console**: start-up steps, frame timing, and the names of music files it skipped. It does not save them to a file or send them anywhere.
 - **Settings has a link** to a web page (IMSLP, for a Debussy score). It opens in your web browser. That connection is your browser's, not Gullfire's.
@@ -26,7 +28,7 @@ The map converter (`Tools/convert_city.py`) fetches nothing. Four helper tools i
 
 ## What this means
 
-There is nothing of yours for Gullfire to keep, sell or lose. To remove everything it leaves on your Mac, delete the app, the map folders above, the Plans folder above, and its preferences (`defaults delete` for the app's bundle identifier, `io.github.big-shame-software.Gullfire`).
+There is nothing of yours for Gullfire to keep, sell or lose. To remove everything it leaves on your Mac, delete the app, the map folders above, the Plans and Landmarks folders above, and its preferences (`defaults delete` for the app's bundle identifier, `io.github.big-shame-software.Gullfire`).
 
 If this changes, the change is listed in [CHANGELOG.md](CHANGELOG.md) before it ships.
 

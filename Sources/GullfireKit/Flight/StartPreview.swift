@@ -14,14 +14,27 @@ public struct StartPreview: Sendable {
     /// The landmark names with their places, tallest first, at most `maxLandmarks`.
     public let landmarks: [(name: String, point: SIMD2<Double>)]
 
+    /// A Country (terrain) map's contour and index lines and its dots, in metres; nil for a Town. Such a map has no roads, water or
+    /// landmarks. Contours are thinned to `maxTerrainSegments` and dots to `maxTerrainDots` (every n-th), so the preview stays
+    /// quick to draw; index lines are kept whole.
+    public let terrain: TerrainMapData?
+
     public static let maxLandmarks = 8
+    public static let maxTerrainSegments = 60_000
+    public static let maxTerrainDots = 8_000
 
     /// Reads the package at `directory`. Throws when it can't be opened; a package without `map.bin` has no roads. Stops with
     /// `CancellationError` between its steps when the task running it is cancelled (another map chosen, or Fly).
     public static func load(directory: URL) throws -> StartPreview {
-        let city = try CityPackage.open(directory: directory)
+        let city = try CityPackage.openMap(directory: directory)
         try Task.checkCancellation()
         let box = MapBox(extent: city.manifest.extentM)
+        if city.isTerrain {
+            var data = TerrainMapData.read(city)
+            data.contour = thinned(data.contour, to: maxTerrainSegments)
+            data.dots = thinned(data.dots, to: maxTerrainDots)
+            return StartPreview(box: box, roads: [], water: [], landmarks: [], terrain: data)
+        }
         var roads: [[SIMD4<Float>]] = []
         if let map = try city.mapRoads(), let detail = CornerMapDetail.choose(for: .whole, levels: map.levels) {
             roads = detail.tiers.map { map.segments(level: detail.level, tier: $0) }
@@ -46,7 +59,14 @@ public struct StartPreview: Sendable {
             .sorted { $0.heightM > $1.heightM }
             .prefix(maxLandmarks)
             .map { (name: $0.name, point: SIMD2($0.east, $0.north)) }
-        return StartPreview(box: box, roads: roads, water: water, landmarks: Array(landmarks))
+        return StartPreview(box: box, roads: roads, water: water, landmarks: Array(landmarks), terrain: nil)
+    }
+
+    /// Every n-th element, n the smallest step that brings the count to `limit` or under; all of them when it already is.
+    static func thinned<T>(_ items: [T], to limit: Int) -> [T] {
+        guard items.count > limit, limit > 0 else { return items }
+        let step = (items.count + limit - 1) / limit
+        return stride(from: 0, to: items.count, by: step).map { items[$0] }
     }
 
     /// What the preview draws on the map for an activity: a route's line, a plan's points (closed when it loops), or nothing.

@@ -150,5 +150,152 @@ class Discovery(unittest.TestCase):
         self.assertEqual(d.declared_tag(os.path.join(self.public, "alpha.py")), "public")
 
 
+TERRAIN_TEMPLATE_HERE = TEMPLATE + 'KIND = "terrain"\n'
+
+
+class Kinds(unittest.TestCase):
+    """KIND: a missing KIND is "city"; "terrain" is allowed; anything else is refused with the file named."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.public = os.path.join(self.tmp.name, "public")
+        os.mkdir(self.public)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def find(self):
+        return d.discover(self.public, None, use_env=False, repo_root=self.tmp.name)
+
+    def test_missing_kind_is_city(self):
+        write(self.public, "alpha.py", TEMPLATE.format(id="alpha", tag="public"))
+        self.assertEqual(self.find()["alpha"].kind, "city")
+
+    def test_terrain_kind(self):
+        # A terrain module belongs in the terrain folder (the city folder refuses it, see TerrainFolders).
+        folder = os.path.join(self.tmp.name, "terrain")
+        os.mkdir(folder)
+        write(folder, "alpha.py", TERRAIN_TEMPLATE_HERE.format(id="alpha", tag="public"))
+        found = d.discover(folder, None, use_env=False, repo_root=self.tmp.name, public_kind="terrain")
+        self.assertEqual(found["alpha"].kind, "terrain")
+
+    def test_city_kind_declared(self):
+        write(self.public, "alpha.py", TEMPLATE.format(id="alpha", tag="public") + 'KIND = "city"\n')
+        self.assertEqual(self.find()["alpha"].kind, "city")
+
+    def test_bad_kind_is_refused_with_the_file_named(self):
+        write(self.public, "alpha.py", TEMPLATE.format(id="alpha", tag="public") + 'KIND = "mesh"\n')
+        with self.assertRaises(d.AdapterError) as ctx:
+            self.find()
+        self.assertIn(os.path.join(self.public, "alpha.py") + ': KIND is \'mesh\'; it must be "city" or "terrain"',
+                      str(ctx.exception))
+
+    def test_real_public_folder_lists_the_same_city_adapters(self):
+        found = d.discover(d.PUBLIC_DIR, None, use_env=False)
+        city = sorted(a.id for a in found.values() if a.kind == "city")
+        self.assertEqual(city, ["geojson", "gltf", "obj"])
+        for a in found.values():
+            if a.kind != "city":
+                self.assertEqual(a.kind, "terrain", a.path)
+
+
+
+TERRAIN_TEMPLATE = TEMPLATE + 'KIND = "terrain"\n'
+
+
+class TerrainFolders(unittest.TestCase):
+    """The terrain folder takes only terrain adapters and the city folder only city ones, each refused with the
+    file named; and discover_terrain returns only the terrain kind."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.city = os.path.join(self.tmp.name, "city")
+        self.terrain = os.path.join(self.tmp.name, "terrain")
+        self.private = os.path.join(self.tmp.name, "private")
+        self.repo = os.path.join(self.tmp.name, "repo")
+        for f in (self.city, self.terrain, self.private, self.repo):
+            os.mkdir(f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_terrain_module_in_the_city_folder_is_refused(self):
+        write(self.city, "rolling.py", TERRAIN_TEMPLATE.format(id="rolling", tag="public"))
+        with self.assertRaises(d.AdapterError) as ctx:
+            d.discover(self.city, None, use_env=False, repo_root=self.repo)
+        self.assertIn(os.path.join(self.city, "rolling.py") + ": a terrain adapter is in the city adapters folder; "
+                      "terrain adapters live in Tools/mapgen/terrain_adapters", str(ctx.exception))
+
+    def test_city_module_in_the_terrain_folder_is_refused(self):
+        write(self.terrain, "alpha.py", TEMPLATE.format(id="alpha", tag="public"))
+        with self.assertRaises(d.AdapterError) as ctx:
+            d.discover(self.terrain, None, use_env=False, repo_root=self.repo, public_kind="terrain")
+        self.assertIn(os.path.join(self.terrain, "alpha.py") + ': the terrain adapters folder takes only '
+                      'KIND = "terrain" adapters', str(ctx.exception))
+
+    def test_explicit_city_kind_in_the_terrain_folder_is_refused(self):
+        write(self.terrain, "alpha.py", TEMPLATE.format(id="alpha", tag="public") + 'KIND = "city"\n')
+        with self.assertRaises(d.AdapterError) as ctx:
+            d.discover(self.terrain, None, use_env=False, repo_root=self.repo, public_kind="terrain")
+        self.assertIn("takes only KIND", str(ctx.exception))
+
+    def test_private_modules_may_be_either_kind(self):
+        write(self.private, "game.py", TEMPLATE.format(id="game", tag="restricted"))
+        write(self.private, "hills.py", TERRAIN_TEMPLATE.format(id="hills", tag="restricted"))
+        found = d.discover(self.city, self.private, use_env=False, repo_root=self.repo)
+        self.assertEqual({k: a.kind for k, a in found.items()}, {"game": "city", "hills": "terrain"})
+
+    def test_discover_terrain_returns_only_terrain_from_a_mixed_private_folder(self):
+        write(self.private, "game.py", TEMPLATE.format(id="game", tag="restricted"))
+        write(self.private, "hills.py", TERRAIN_TEMPLATE.format(id="hills", tag="restricted"))
+        with mock.patch.object(d, "TERRAIN_PUBLIC_DIR", self.terrain):
+            found = d.discover_terrain(self.private, use_env=False, repo_root=self.repo)
+        self.assertEqual(list(found), ["hills"])
+        self.assertEqual(found["hills"].kind, "terrain")
+        self.assertTrue(found["hills"].private)
+
+    def test_discover_terrain_with_no_terrain_adapters_is_empty(self):
+        with mock.patch.object(d, "TERRAIN_PUBLIC_DIR", self.terrain):
+            self.assertEqual(d.discover_terrain(None, use_env=False, repo_root=self.repo), {})
+
+
+@unittest.skipUnless(os.path.isdir(d.TERRAIN_PUBLIC_DIR), "no terrain adapters in this copy (Country maps are parked)")
+class TerrainReleaseGate(unittest.TestCase):
+    """Runs on the real terrain folder. Fails the build if a restricted or city module is ever added there."""
+
+    def test_the_terrain_folder_holds_only_public_terrain_modules(self):
+        found = d.discover(d.TERRAIN_PUBLIC_DIR, None, use_env=False, public_kind="terrain")
+        for adapter in found.values():
+            self.assertEqual(adapter.tag, "public", adapter.path)
+            self.assertEqual(adapter.kind, "terrain", adapter.path)
+            self.assertFalse(adapter.private)
+        for path in d.module_files(d.TERRAIN_PUBLIC_DIR):
+            self.assertEqual(d.declared_tag(path), "public", f"{path} must say TAG = \"public\"")
+
+    def test_the_terrain_folder_has_no_subfolders_or_other_files(self):
+        for dirpath, dirnames, filenames in os.walk(d.TERRAIN_PUBLIC_DIR):
+            dirnames[:] = [n for n in dirnames if n != "__pycache__"]
+            self.assertEqual(dirnames, [], f"{dirpath} must not have subfolders ({dirnames})")
+            for base in filenames:
+                self.assertTrue(base.endswith(".py"), f"{dirpath}/{base}: only Python modules belong here")
+
+
+class RealFolders(unittest.TestCase):
+    """The shipped folders: the city folder's adapters are unchanged, and the terrain folder holds generated."""
+
+    def test_discover_on_the_real_folders_is_the_city_set(self):
+        found = d.discover(use_env=False)
+        self.assertEqual(sorted(found), ["geojson", "gltf", "obj"])
+        for a in found.values():
+            self.assertEqual(a.kind, "city")
+
+    @unittest.skipUnless(os.path.isdir(d.TERRAIN_PUBLIC_DIR), "no terrain adapters in this copy (Country maps are parked)")
+    def test_discover_terrain_on_the_real_folder_lists_the_public_terrain_adapters(self):
+        found = d.discover_terrain(use_env=False)
+        self.assertEqual(sorted(found), ["generated", "geotiff", "heightgrid"])
+        for a in found.values():
+            self.assertEqual(a.kind, "terrain")
+
+
 if __name__ == "__main__":
     unittest.main()

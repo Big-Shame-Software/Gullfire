@@ -85,6 +85,8 @@ final class AppModel {
     private static let mouseInvertKey = "mouseInvert"
     /// Mouse flight (J) is on. Not saved: the app never starts with the mouse taken.
     var mouseFlight = false
+    /// A DualSense is the controller that flies (G1): the key list names its buttons beside the keys. Not saved.
+    var padLegend = false
     private static let gameModeKey = "gameMode"
     /// The mode chosen on the start screen (Simple or Advanced). Saved, so the screen opens on it. A flight uses `flightMode`, fixed
     /// when it starts (D-0077: the mode is chosen only on the start screen).
@@ -94,6 +96,14 @@ final class AppModel {
     /// The mode the flight in progress was started in (set once, when its renderer is created; see `FlightRenderer`). The key
     /// handler, the key list and the menus read this, never the preference.
     var flightMode: GameMode = .default
+    /// Country maps are parked for a later release (D-0115): off, the start screen lists only Town maps and T does nothing.
+    static let countryMapsEnabled = false
+    private static let startFamilyKey = "startFamily"
+    /// The map family the start screen lists: Town (city maps) or Country (terrain maps), chosen by T or a click. Saved, so the
+    /// screen opens on it. While Country maps are parked it stays Town, and the saved choice is neither read nor written.
+    private(set) var startFamily: MapFamily = .town {
+        didSet { if Self.countryMapsEnabled { Self.defaults.set(startFamily.rawValue, forKey: Self.startFamilyKey) } }
+    }
 
     // MARK: The start screen (S1a, D-0070, D-0077)
 
@@ -109,7 +119,14 @@ final class AppModel {
     private var loadingStartLabels = false
     /// The MAP field's list is open (a click on the field).
     var startMapMenuOpen = false
-    /// The maps in the start screen's order: the map flown last first, then the catalog's order.
+    /// The LANDMARKS list for the chosen map (P1b, D-0111), open while it is non-nil. Its keys and clicks go through
+    /// `startLandmarksKey` and `startMapClick`.
+    var startLandmarks: OwnLandmarkList?
+    /// The chosen map's own landmarks, as its store has them (reloaded when the map changes and after every change).
+    private(set) var startOwnLandmarks: [OwnLandmark] = []
+    /// The maps in the start screen's order: the map flown last first, then the catalog's order. All families.
+    private var startAllMaps: [CityEntry] = []
+    /// The maps the start screen lists: `startAllMaps` of the chosen family, in the same order. The screen's `mapIndex` indexes it.
     private(set) var startMaps: [CityEntry] = []
     /// The chosen map's preview, once read off the main thread (nil while it loads or if it can't be read).
     private(set) var startPreview: StartPreview?
@@ -117,7 +134,10 @@ final class AppModel {
     private(set) var startOverlay: StartPreview.Overlay = .none
     private var previewTask: Task<Void, Never>?
     /// The detached read itself, so a new map or Fly stops it (a detached task doesn't inherit cancellation).
-    private var previewJob: Task<StartPreview?, Never>?
+    private var previewJob: Task<(preview: StartPreview?, city: CityPackage?), Never>?
+    /// The chosen map's package, opened with its preview: a click on the preview is checked against its roofs and extent
+    /// (F1b). Nil while it loads.
+    private(set) var startCity: CityPackage?
     /// What the next flight starts with, read once when its renderer is created (`FlightRenderer.begin`).
     var pendingStart: StartRequest?
     /// The start screen's Display choice; FlightView goes full screen at the start of a flight unless this is false.
@@ -201,28 +221,41 @@ final class AppModel {
             return
         }
         // A launch with GULLFIRE_CITY scanned nothing; the screen needs the maps.
-        if catalog.isEmpty { catalog = CityCatalog.scan(roots: Self.cityRoots()) }
+        if catalog.isEmpty { catalog = Self.scanShownMaps() }
         let last = lastCityPath
         var maps = catalog.filter { $0.directory.path == last } + catalog.filter { $0.directory.path != last }
-        var mapIndex = 0
+        // The paused flight's map is the one shown. A map opened from outside the searched folders is added to the list.
+        var flownEntry: CityEntry?
         if let current = city {
-            // The paused flight's map is the one shown. A map opened from outside the searched folders is added to the list.
             let here = Self.sameFolder(current.directory)
-            if let i = maps.firstIndex(where: { Self.sameFolder($0.directory) == here }) {
-                mapIndex = i
+            if let entry = maps.first(where: { Self.sameFolder($0.directory) == here }) {
+                flownEntry = entry
             } else if let entry = CityCatalog.describe(current.directory) {
-                maps.insert(CityCatalog.identify(entry, among: maps), at: 0)
+                let known = CityCatalog.identify(entry, among: maps)
+                maps.insert(known, at: 0)
+                flownEntry = known
             }
         }
+        // Parked Country maps (D-0115): with the flag off, neither the list nor the kept map can be a Country map.
+        if !Self.countryMapsEnabled {
+            maps = maps.filter { $0.family == .town }
+            if flownEntry?.family == .country { flownEntry = nil }
+        }
         guard !maps.isEmpty else { return }
-        startMaps = maps
+        startAllMaps = maps
+        // The family the screen opens on: the one kept, or the paused flight's own (its map must be in the list).
+        var family = startFamily
+        if let flown = flownEntry { family = flown.family }
+        startFamily = family
+        startMaps = maps.filter { $0.family == family }
         let flying = city != nil
         if flying { flight?.pauseForConsole() }
-        var screen = StartScreen(maps: listNames(maps), mapIndex: mapIndex, mode: flying ? flightMode : gameMode,
-                                 settings: savedStartSettings)
+        var screen = StartScreen(maps: listNames(startMaps), mapIndex: mapIndex(of: flownEntry, in: startMaps),
+                                 mode: flying ? flightMode : gameMode, settings: savedStartSettings, family: family,
+                                 countryEnabled: Self.countryMapsEnabled)
         screen.flightBehind = flying
         startScreen = screen
-        startMapChanged()
+        if startMaps.isEmpty { clearStartPreview() } else { startMapChanged() }
         if flying, let key = flight?.flownRouteKey {
             startScreen?.select(activity: .route(key: key))
             startSelectionChanged()
@@ -232,6 +265,46 @@ final class AppModel {
     /// A folder as a comparable path: symbolic links resolved, so a map reached through a link is the same map.
     static func sameFolder(_ url: URL) -> String {
         url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// The index of a map in the start screen's list: the given map's, else 0.
+    private func mapIndex(of entry: CityEntry?, in list: [CityEntry]) -> Int {
+        guard let entry, let i = list.firstIndex(where: { Self.sameFolder($0.directory) == Self.sameFolder(entry.directory) }) else {
+            return 0
+        }
+        return i
+    }
+
+    /// The start screen's family was chosen (T or a click, the screen already switched it): the MAP list shows that family's maps,
+    /// the last flown map of the family when it is one, else the first; its routes, plans and preview load as for any map change.
+    /// With no maps of the family, the preview is cleared and the screen says so.
+    func startFamilyChanged(_ family: MapFamily) {
+        guard var screen = startScreen else { return }
+        startFamily = family
+        startMaps = startAllMaps.filter { $0.family == family }
+        let last = lastCityPath.flatMap { path in startMaps.firstIndex { $0.directory.path == path } } ?? 0
+        screen.setMaps(listNames(startMaps), mapIndex: last)
+        startScreen = screen
+        if startMaps.isEmpty { clearStartPreview() } else { startMapChanged() }
+    }
+
+    /// The start screen's family is set by a click: the screen changes, and the list and preview follow.
+    func chooseStartFamily(_ family: MapFamily) {
+        guard var screen = startScreen else { return }
+        let outcome = screen.setFamily(family)
+        startScreen = screen
+        if case .familyChanged(let changed) = outcome { startFamilyChanged(changed) }
+    }
+
+    /// No map to show: the preview, its package and its overlay go, and any read in progress is cancelled.
+    private func clearStartPreview() {
+        previewTask?.cancel()
+        previewJob?.cancel()
+        startPreview = nil
+        startCity = nil
+        startOverlay = .none
+        // No map, so no routes or saved plans of the map shown before (a Town's plans must not list under an empty Country).
+        startScreen?.load(routeKeys: [], plans: [])
     }
 
     /// Esc on the start screen with a flight behind it: back to the flight, unchanged.
@@ -246,7 +319,10 @@ final class AppModel {
     private func dropStartScreen() {
         startScreen = nil
         startPreview = nil
+        startCity = nil
         startMapMenuOpen = false
+        startLandmarks = nil
+        startOwnLandmarks = []
         previewTask?.cancel()
         previewJob?.cancel()
     }
@@ -255,25 +331,125 @@ final class AppModel {
     func startMapChanged() {
         guard let screen = startScreen, startMaps.indices.contains(screen.mapIndex) else { return }
         let entry = startMaps[screen.mapIndex]
+        // The LANDMARKS list belongs to the map it was opened on (P1b).
+        startLandmarks = nil
+        startOwnLandmarks = Self.landmarkStore(key: entry.key, legacyKey: entry.legacyKey).list()
         let plans = PlanStore(root: Self.plansRoot(), mapID: entry.key, legacyMapID: entry.legacyKey).list()
-        startScreen?.load(routeKeys: entry.routeKeys, plans: plans)
+        startScreen?.load(routeKeys: entry.routeKeys, plans: plans, routeNames: entry.routeNames)
         // Each map keeps its own label switches (L1).
         loadingStartLabels = true
         startScreen?.settings.labels = LabelSwitches.load(mapName: entry.key, legacyName: entry.legacyKey, from: Self.defaults)
         loadingStartLabels = false
         startPreview = nil
+        startCity = nil
+        // The start spot kept for this map (F1b): shown at once, checked against the map when its package is open.
+        startScreen?.setSpot(StartSpot.load(mapName: entry.key, from: Self.defaults), altitude: nil)
         startSelectionChanged()
         previewTask?.cancel()
         previewJob?.cancel()
         let directory = entry.directory
-        let job = Task.detached(priority: .userInitiated) { try? StartPreview.load(directory: directory) }
+        let job = Task.detached(priority: .userInitiated) { () -> (preview: StartPreview?, city: CityPackage?) in
+            // A quick switch to another map cancels this job: the package is then not opened at all.
+            let preview = try? StartPreview.load(directory: directory)
+            if Task.isCancelled { return (preview, nil) }
+            return (preview, try? CityPackage.openMap(directory: directory))
+        }
         previewJob = job
         previewTask = Task { [weak self] in
-            let preview = await job.value
+            let made = await job.value
             guard !Task.isCancelled, let self, self.startScreen?.mapIndex == screen.mapIndex,
                   self.startMaps.indices.contains(screen.mapIndex), self.startMaps[screen.mapIndex].directory == directory else { return }
-            self.startPreview = preview
+            self.startPreview = made.preview
+            self.startCity = made.city
+            self.checkKeptSpot(entry: entry)
         }
+    }
+
+    /// The kept spot against the map as it is now (F1b, D-0090): its altitude for the console line, or, when the map refuses
+    /// it (a rebuilt map, say), it is dropped, with a note on the console.
+    private func checkKeptSpot(entry: CityEntry) {
+        guard let city = startCity, let spot = startScreen?.spot else { return }
+        switch spot.check(obstacles: city, extent: city.manifest.extentM, tuning: FlightTuning.forMap(city.manifest)) {
+        case .success(let start):
+            startScreen?.keptSpotChecked(altitude: start.altitude)
+        case .failure(let why):
+            StartSpot.clear(mapName: entry.key, from: Self.defaults)
+            startScreen?.dropKeptSpot(note: "START SPOT CLEARED: \(why.reason)")
+        }
+    }
+
+    /// A click on the start screen's map preview, at (east, north) metres: checked against the map (F1b). Accepted, the heading
+    /// step begins; refused, the console says why.
+    func startMapClick(east: Double, north: Double) {
+        // With the LANDMARKS list open, a click places a landmark and nothing else happens (P1b).
+        if var list = startLandmarks {
+            list.click(east: east, north: north)
+            startLandmarks = list
+            return
+        }
+        guard var screen = startScreen else { return }
+        startMapMenuOpen = false
+        guard let city = startCity else {
+            // The map's package is still being opened, or could not be (the preview read, the package not).
+            screen.spotNote = startPreview == nil ? "READING THE MAP — TRY AGAIN IN A MOMENT" : "THIS MAP CAN'T TAKE A START SPOT"
+            startScreen = screen
+            return
+        }
+        _ = screen.pick(east: east, north: north, obstacles: city, extent: city.manifest.extentM,
+                        tuning: FlightTuning.forMap(city.manifest))
+        startScreen = screen
+    }
+
+    /// L on the start screen: opens the LANDMARKS list for the chosen map (P1b). Nothing opens in the heading step or with no map.
+    func openStartLandmarks() {
+        guard let screen = startScreen, startMaps.indices.contains(screen.mapIndex), !screen.inHeadingStep else { return }
+        let entry = startMaps[screen.mapIndex]
+        startMapMenuOpen = false
+        let store = Self.landmarkStore(key: entry.key, legacyKey: entry.legacyKey)
+        startLandmarks = OwnLandmarkList(items: store.list(), map: LandmarkMap(entry: entry))
+    }
+
+    /// A key while the LANDMARKS list is open. The list does the key's work; the store carries out what it asks, and the list
+    /// then shows the store's result (or the store's refusal).
+    func startLandmarksKey(_ key: OwnLandmarkList.Key) {
+        guard var list = startLandmarks else { return }
+        let outcome = list.handle(key)
+        startLandmarks = list
+        switch outcome {
+        case .none:
+            return
+        case .close:
+            startLandmarks = nil
+            return
+        case .addClicked, .addTyped, .rename, .delete:
+            break
+        }
+        guard let screen = startScreen, startMaps.indices.contains(screen.mapIndex) else { startLandmarks = nil; return }
+        let entry = startMaps[screen.mapIndex]
+        let store = Self.landmarkStore(key: entry.key, legacyKey: entry.legacyKey)
+        do {
+            var select: UUID?
+            switch outcome {
+            case .addClicked(let name, let east, let north):
+                select = try store.addClicked(name: name, east: east, north: north, on: LandmarkMap(entry: entry)).id
+            case .addTyped(let name, let point):
+                select = try store.addTyped(name: name, point: point, on: LandmarkMap(entry: entry)).id
+            case .rename(let id, let name):
+                try store.rename(id: id, to: name)
+                select = id
+            case .delete(let id):
+                try store.delete(id: id)
+            default:
+                return
+            }
+            let items = store.list()
+            list.saved(items: items, select: select)
+            startOwnLandmarks = items
+            ownLandmarksChanged(key: entry.key)
+        } catch {
+            list.failed(error)
+        }
+        startLandmarks = list
     }
 
     /// The selected row changed: the preview's route or plan follows it.
@@ -291,8 +467,13 @@ final class AppModel {
         switch outcome {
         case .none: if screen.selected?.activity != before { startSelectionChanged() }
         case .mapChanged: startMapChanged()
+        case .familyChanged(let family): startFamilyChanged(family)
         case .fly(let request): fly(request)
         case .back: closeStartScreen()
+        case .spotKept(let spot):
+            if startMaps.indices.contains(screen.mapIndex) { spot.save(mapName: startMaps[screen.mapIndex].key, to: Self.defaults) }
+        case .spotCleared:
+            if startMaps.indices.contains(screen.mapIndex) { StartSpot.clear(mapName: startMaps[screen.mapIndex].key, from: Self.defaults) }
         }
     }
 
@@ -347,7 +528,9 @@ final class AppModel {
         chooseCity(entry)
         if city != nil {
             startScreen = nil
+            startLandmarks = nil
             startPreview = nil
+            startCity = nil
             previewTask?.cancel()
             previewJob?.cancel()
         } else {
@@ -385,7 +568,11 @@ final class AppModel {
     /// off the main thread when it opens), and whether the "no street names" notice has been shown for this map.
     var labelSwitches = LabelSwitches.firstLaunch
     var labelPanel: LabelPanel?
+    /// The names the 3D view draws: the package's own (`packageLabelSet`) with the open map's own landmarks after them (P1b).
     private(set) var labelSet: LabelSet?
+    private var packageLabelSet: LabelSet?
+    /// The open map's own landmarks (P1b, D-0111), for the 3D labels and the corner and full maps.
+    private(set) var ownLandmarks: [OwnLandmark] = []
     var labelNoStreetsSaid = false
     /// Backing pixels per point of the flight view. The HUD and the overlays are placed in drawable pixels.
     var pixelsPerPoint = 2.0
@@ -420,7 +607,9 @@ final class AppModel {
     /// Reads the open map's label names (streets, areas, landmarks) off the main thread (1.4 step 4).
     func startLabelSet(_ package: CityPackage) {
         labelSet = nil
+        packageLabelSet = nil
         labelNoStreetsSaid = false
+        reloadOwnLandmarks()
         let directory = package.directory
         let excluded = recipes.excludedNames ?? []
         Task.detached(priority: .utility) { [weak self] in
@@ -430,12 +619,52 @@ final class AppModel {
                 print("gullfire-labels: names did not load: \(error)")
                 #endif
             }
-            guard let set = loaded else { return }
+            // A map whose names don't load still gets its own landmarks in 3D (P1b): an empty set to add them to.
+            let set = loaded ?? LabelSet(labels: nil, landmarks: [], excluded: [])
             await MainActor.run {
                 guard let self, self.city?.directory == directory else { return }
-                self.labelSet = set
+                self.packageLabelSet = set
+                self.rebuildLabelSet()
             }
         }
+    }
+
+    // MARK: Own landmarks (P1b, D-0111)
+
+    /// Where own landmarks are kept: `~/Library/Application Support/Gullfire/Landmarks`, one file per map. Debug builds only:
+    /// `GULLFIRE_LANDMARKS_DIR=<folder>` replaces it, for tests and captures.
+    static func landmarksRoot() -> URL {
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["GULLFIRE_LANDMARKS_DIR"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Gullfire/Landmarks", isDirectory: true)
+    }
+
+    /// The own-landmark store for a map key (`CityEntry.key`, with `legacyKey` as the read-only fallback).
+    static func landmarkStore(key: String, legacyKey: String?) -> OwnLandmarkStore {
+        OwnLandmarkStore(root: landmarksRoot(), mapID: key, legacyMapID: legacyKey)
+    }
+
+    /// Reads the open map's own landmarks again and redraws its labels. The start screen calls it after a change to the map
+    /// that is open behind it (`ownLandmarksChanged`).
+    func reloadOwnLandmarks() {
+        guard city != nil, !mapKey.isEmpty else { ownLandmarks = []; rebuildLabelSet(); return }
+        ownLandmarks = Self.landmarkStore(key: mapKey, legacyKey: mapLegacyKey).list()
+        rebuildLabelSet()
+    }
+
+    /// A map's own landmarks changed (on the start screen): the open map's labels follow when it is that map.
+    func ownLandmarksChanged(key: String) {
+        if city != nil, key == mapKey { reloadOwnLandmarks() }
+    }
+
+    private func rebuildLabelSet() {
+        guard let base = packageLabelSet else { labelSet = nil; return }
+        let terrain: ObstacleSource? = (city?.isTerrain ?? false) ? city : nil
+        labelSet = ownLandmarks.isEmpty ? base : base.addingOwn(ownLandmarks, terrain: terrain)
     }
 
     // MARK: Automatic names (1.4 D8)
@@ -530,6 +759,12 @@ final class AppModel {
     private(set) var city: CityPackage?
     /// The maps the picker lists. Empty when `GULLFIRE_CITY` chose the map, or when none were found.
     private(set) var catalog: [CityEntry] = []
+    /// The installed maps the app shows: the catalog scan, less Country maps while they are parked (D-0115), so the empty
+    /// states, ⌘O and Settings treat a Country-only install as having no maps.
+    private static func scanShownMaps() -> [CityEntry] {
+        let all = CityCatalog.scan(roots: cityRoots())
+        return countryMapsEnabled ? all : all.filter { $0.family == .town }
+    }
     /// The display names for the picker, from the shipped recipe list. Empty if the file is missing, so
     /// the picker falls back to the folder names.
     let recipes: RecipeList = {
@@ -641,10 +876,14 @@ final class AppModel {
         // Unset or unreadable: Advanced, as every install before M2a flew.
         gameMode = Self.defaults.string(forKey: Self.gameModeKey).flatMap(GameMode.init(rawValue:)) ?? .default
         flightMode = gameMode
+        // Unset or unreadable: Town, the maps every install had before Country. Parked (D-0115): always Town, the saved choice not read.
+        startFamily = Self.countryMapsEnabled
+            ? Self.defaults.string(forKey: Self.startFamilyKey).flatMap(MapFamily.init(rawValue:)) ?? .town
+            : .town
         if ProcessInfo.processInfo.environment["GULLFIRE_CITY"] != nil && !Self.startScreenHook {
             // A named map flies straight away, as before: no picker, so scripts and renders are unchanged.
             do {
-                city = try CityPackage.open(directory: Self.cityDirectory())
+                city = try CityPackage.openMap(directory: Self.cityDirectory())
                 // Keyed as the list would key it (C5): its own entry there, or by the list's rules.
                 if let entry = CityCatalog.describe(Self.cityDirectory()) {
                     let known = CityCatalog.identify(entry, among: CityCatalog.scan(roots: Self.cityRoots()))
@@ -660,7 +899,7 @@ final class AppModel {
                 problem = "Could not open the city package: \(error)"
             }
         } else {
-            catalog = CityCatalog.scan(roots: Self.cityRoots())
+            catalog = Self.scanShownMaps()
             timing.mark("city catalog scanned")
             // The start screen, with one map as with many (S1a): the mode and what to fly are chosen there.
             openStartScreen()
@@ -758,13 +997,14 @@ final class AppModel {
     /// Opens a map and flies it. On failure the picker stays up and says why.
     func chooseCity(_ entry: CityEntry) {
         do {
-            city = try CityPackage.open(directory: entry.directory)
+            city = try CityPackage.openMap(directory: entry.directory)
             let known = CityCatalog.identify(entry, among: catalog)
             mapKey = known.key
             mapLegacyKey = known.legacyKey
             if let city { startWhereIndex(city); startNamesBuild(city) }
             problem = nil
             startScreen = nil
+            startLandmarks = nil
             Self.defaults.set(entry.directory.path, forKey: Self.lastCityKey)
         } catch {
             problem = "Could not open \(entry.name): \(error)"
@@ -848,9 +1088,11 @@ final class AppModel {
         whereIndex = nil
         whereLine = nil
         labelSet = nil
+        packageLabelSet = nil
+        ownLandmarks = []
         cancelNamesBuild()
         problem = nil
-        catalog = CityCatalog.scan(roots: Self.cityRoots())
+        catalog = Self.scanShownMaps()
     }
 
     /// Where the package is. `GULLFIRE_CITY` wins. Otherwise the first folder that holds a

@@ -8,7 +8,7 @@
 
 Gullfire is a native macOS app that flies a simulated aircraft over a real city, drawn as green hidden-line wireframes on black.
 
-In 1981 a movie imagined what a navigation computer would show a pilot coming in over a city at night: green lines on black, every building a box. We liked it enough to build it with real map data. Gullfire 2.0.0 is source only: there is no download, so you build it yourself. It needs macOS 27 on Apple silicon, Xcode 27, XcodeGen and uv. It does not do anything useful. I'm serious. It flies over Chicago and, if you build the other maps, much of Cook County or lower and midtown Manhattan as it stood in 1976, approximately, very carefully.
+In 1981 a movie imagined what a navigation computer would show a pilot coming in over a city at night: green lines on black, every building a box. We liked it enough to build it with real map data. Gullfire 2.2.0 is source only: there is no download, so you build it yourself. It needs macOS 27 on Apple silicon, Xcode 27, XcodeGen and uv. It does not do anything useful. I'm serious. It flies over Chicago and, if you build the other maps, much of Cook County or lower and midtown Manhattan as it stood in 1976, approximately, very carefully.
 
 <p align="center"><img src=".github/screenshots/2.0-flight-scenic.png" alt="Gullfire flying the Scenic route over the Chicago map in cruise: towers drawn as green lines on black, landmark names such as 77 West Wacker and Grand Plaza Apartments in boxes, street names such as E Upper Wacker Dr on the ground, the river in blue, the mode and where-you-are line at the top left, and the flight readout in a strip along the bottom edge." width="720"></p>
 
@@ -20,6 +20,8 @@ In 1981 a movie imagined what a navigation computer would show a pilot coming in
 - You fly it yourself, or the autopilot takes it round a cruise route: Scenic, or River in Advanced, which follows the river's centreline.
 - Click to fly: a click on the big or full corner map flies to the point you clicked.
 - Flight plans: Shift-click up to 10 points on the big or full corner map, with Loop on or off. After a plan that is not a loop, the aircraft flies a planned way back onto a route (see Planning a flight). Save a plan (⌘S) and fly it again from the route picker (Shift-C) or the start screen.
+- A start spot: click the map on the start screen to choose where every flight on that map starts, and turn its heading (see Where a flight starts).
+- Own landmarks: add your own named places to a map from the start screen, by click, coordinates or a map link; they are labelled in 3D and on the corner maps (see Own landmarks).
 - Endless flight (U): loops along the city's streets, built as it goes.
 - Pause (Z).
 - Three colour schemes, a HUD and a performance overlay.
@@ -27,10 +29,23 @@ In 1981 a movie imagined what a navigation computer would show a pilot coming in
 - A line on the HUD that says where you are: the street, a landmark if one is close, and the suburb or town if it is not Chicago.
 - Five label switches: streets, landmarks, town names, neighbourhood names and borders, each on or off, kept per map. They are on the start screen, and L opens them in flight.
 - A boundary globe: points on a globe around the map, which fade in as you near its edge (see The boundary globe).
-- A fifth map you build yourself, NYC 1976: lower and midtown Manhattan as it stood in late 1976, approximately (see New York City, 1976).
+- A fifth map you build yourself, NYC 1976: lower and midtown Manhattan as it stood in late 1976, approximately, with eight of its towers drawn in stacked parts (see New York City, 1976).
+- A DualSense controller flies it: stick, shoulders, triggers and buttons (see Game controller).
 - A map converter for data that is not an Overture download (see Maps from your own data).
 - Music: a piece by Erik Satie, your own music folder, a cathedral track, or a MIDI file you choose.
 - Never uses the network while it runs.
+
+## What's new in 2.2
+
+Gullfire 2.2.0 adds your own landmarks, shaped towers on NYC 1976 and DualSense controller support. 2.1.0 was not published, and its start spot is part of 2.2.0. The full list is in [CHANGELOG.md](CHANGELOG.md).
+
+- Own landmarks: a LANDMARKS list on the start screen, added by click, coordinates or a map link, kept for each map, and labelled in 3D and on the corner maps: [Own landmarks](#own-landmarks).
+- Eight NYC 1976 towers are drawn as stacked parts, the Empire State Building with its 1976 mast and antenna: [New York City, 1976](#new-york-city-1976).
+- A DualSense controller flies the aircraft, its light bar takes the palette colour, and the key list names the buttons: [Game controller](#game-controller).
+- Changed: the controller's stick now pitches the way W does, forward is nose down. Before, forward was nose up.
+- From 2.1, a start spot: click the map on the start screen, turn the heading, and every flight on that map starts there: [Where a flight starts](#where-a-flight-starts).
+- From 2.1, a planned first leg from the spot onto the route, the plan or the endless loop, with a wait at the spot of at most 10 seconds: [Where a flight starts](#where-a-flight-starts).
+- From 2.1, GullfireKit, the flight code, is optimised in Debug builds too: [Build](#build).
 
 ## What's new in 2.0
 
@@ -55,7 +70,7 @@ Gullfire 2.0.0 is a major version: street mode is gone, and the start screen rep
 
 - The only maps are four of Chicago and its surroundings, and lower and midtown Manhattan as it stood in late 1976, approximately. You build each one yourself (see Getting a city, Bigger maps and New York City, 1976).
 - The glider is not included. Add your own model file to show it (see Adding a glider).
-- The game controller is supported, but it has not been tested on real hardware.
+- The DualSense controller has been tested on a real DualSense. Other controllers have not. They should fly with the same button positions, but we have not tried any (see Game controller).
 - The River route can drop to about 33 frames a second for a few seconds during a long full-screen flight. The cause is not known yet.
 - In full-screen 5K runs, memory use moves between about 630 MB and 930 MB. The cause is not known yet.
 - Something outside the app can briefly hide its window during a run. We have seen it, and have not found the cause.
@@ -74,6 +89,10 @@ Gullfire 2.0.0 is a major version: street mode is gone, and the start screen rep
 - The map draws the way back as straight dashes. The aircraft flies turns, not the dashes.
 - Simple or Advanced is chosen on the start screen only. To change it, open the start screen (⌘O), choose the mode and press Fly, which starts a new flight.
 - The boundary globe is a lattice that crowds into rings when you look straight up. On the biggest maps the buildings are drawn only within 5 km, so the lowest ring can float above the drawn city's edge with dark sky between.
+- The start spot can only be chosen with the mouse. There is no keyboard or VoiceOver way to pick one yet.
+- A far start spot can take many minutes to reach the route. In a simulated test (no window), we flew 216 flights on each of three maps: a fixed grid of 9 spots, 4 headings and 6 kinds of flight. The longest time from the spot to the route was 197 s on Chicago — Loop, River North & Streeterville. It was 829 s on Chicago — Citywide & Inner Suburbs, and 1,384 s (about 23 minutes) on Cook County & Surrounding Area. Where no way to the route can be built, the aircraft circles at the spot until you choose a route or a plan, as after a plan. That happened in 3, 7 and 30 of the 216 flights on those three maps.
+- The aircraft waits at the start spot for at most 10 seconds while the first leg is planned. If the leg is not ready by then, it leaves the spot in cruise without a planned leg: a route or a saved plan joins a route as 2.0 did, and endless flight starts as U starts it, or once its streets are read (see Where a flight starts).
+- The height under the map's start line is the height the rule gives. A flight whose first leg climbs at once can start a little higher: in our Chicago runs the line showed 32 m and the flights started at 37 to 39 m.
 - Nothing here has a date.
 
 ## Use
@@ -84,9 +103,9 @@ Gullfire 2.0.0 is a major version: street mode is gone, and the start screen rep
 4. Press Return, or click the Fly button in the left column. In Advanced, the default, the first row is the Scenic route and the button reads "Fly Scenic". You should see the flight over Chicago start in full screen, on the Scenic route, with the key list at the bottom left. (The start screen's Display setting chooses full screen or a window.)
 5. Press ⌘O. You should see the start screen again, over the paused flight, with FLIGHT PAUSED · ESC TO RETURN above the map. Press Esc to go back to the flight as it was.
 
-<p align="center"><img src=".github/screenshots/2.0-start-screen-advanced.png" alt="The start screen, titled Flight console, green on black. Left: the map field set to Chicago, Loop, River North and Streeterville, the flight mode with Advanced chosen, the route picker with Scenic selected and River, two saved plans, and the Fly Scenic button. Middle: the map from above with the Scenic route drawn on it. Right: the settings (full screen, cruise, HUD off, key list on) and the five label switches with town names and borders on." width="720"></p>
+<p align="center"><img src=".github/screenshots/2.2-start-screen-advanced.png" alt="The start screen, titled Flight console, green on black. Left: the map field set to Chicago, Loop, River North and Streeterville, the flight mode with Advanced chosen, the route picker with Scenic selected and River, two saved plans, and the Fly Scenic button. Middle: the map from above with the Scenic route drawn on it. Right: the settings (full screen, cruise, HUD off, key list on) and the five label switches with town names and borders on. Under the map: CLICK THE MAP TO CHOOSE WHERE EVERY FLIGHT STARTS." width="720"></p>
 
-On the start screen's left you choose the map, Simple or Advanced, and what to fly: a route, a saved plan (Advanced), flying by hand, endless flight, or point-and-loop, which opens the flight on the full map, paused, for you to Shift-click your points. In Simple the rows are Sample route (Scenic), Free pilot, Endless spiral and Point-and-loop. In Advanced the routes, under ROUTE PICKER, and your plans, under SAVED PLANS, come before those three. A map with no routes offers only Free pilot and Endless spiral. The middle shows the chosen map with the route or plan on it. The right has the display (full screen or a window), the pilot at start (cruise or manual), the HUD and the key list, which are saved, and the chosen map's five label switches, which are kept for that map. Press Return, or click Fly. The keys: ↑ and ↓ choose, ← and → (or S and A) switch the mode, Tab moves between the map, the list and the settings, where ← and → change the setting, and K shows the mode's keys. Flight ▸ Start Screen… (⌘O) comes back to it during a flight: the flight pauses behind it, as at the full map. Esc goes back to the flight exactly as it was, with any plan you were making; a pause you made with Z, or the full map, is still there. Fly starts a new flight with what you chose, and a plan you had not saved (⌘S) is gone. Started on a route, the aircraft flies it on autopilot. In Advanced, the list of routes appears at the bottom of the window at launch, centred above the bottom strip, with the line PRESS C FOR THE NEXT ROUTE. It moves up if the key list or the corner map is in its way. Press C to change the route. Simple has no C and no list: it flies Scenic. A click on the big corner map flies to the point you clicked, in both modes.
+On the start screen's left you choose the map, Simple or Advanced, and what to fly: a route, a saved plan (Advanced), flying by hand, endless flight, or point-and-loop, which opens the flight on the full map, paused, for you to Shift-click your points. In Simple the rows are Sample route (Scenic), Free pilot, Endless spiral and Point-and-loop. In Advanced the routes, under ROUTE PICKER, and your plans, under SAVED PLANS, come before those three. A map with no routes offers only Free pilot and Endless spiral. The middle shows the chosen map with the route or plan on it. The right has the display (full screen or a window), the pilot at start (cruise or manual), the HUD and the key list, which are saved, and the chosen map's five label switches, which are kept for that map. Press Return, or click Fly. Click the map in the middle to choose where every flight starts, and press X to clear that spot (see Where a flight starts). The keys: ↑ and ↓ choose, ← and → (or S and A) switch the mode, Tab moves between the map, the list and the settings, where ← and → change the setting, and K shows the mode's keys. Flight ▸ Start Screen… (⌘O) comes back to it during a flight: the flight pauses behind it, as at the full map. Esc goes back to the flight exactly as it was, with any plan you were making; a pause you made with Z, or the full map, is still there. Fly starts a new flight with what you chose, and a plan you had not saved (⌘S) is gone. Started on a route, the aircraft flies it on autopilot. In Advanced, the list of routes appears at the bottom of the window at launch, centred above the bottom strip, with the line PRESS C FOR THE NEXT ROUTE. It moves up if the key list or the corner map is in its way. Press C to change the route. Simple has no C and no list: it flies Scenic. A click on the big corner map flies to the point you clicked, in both modes.
 
 | Key | Action | Mode |
 |---|---|---|
@@ -123,7 +142,7 @@ On the start screen's left you choose the map, Simple or Advanced, and what to f
 | M | Music on or off | Both |
 | , (comma) | Play or pause the music | Both |
 
-Many keys also have a menu item in the Flight, Music and View menus. Z, U, L, O, Tab, Shift-Tab, Shift-C, ⌫ and ⌘⌫ do not: they are keys only. Music plays from a folder you choose in Settings (Gullfire > Settings), in a random order with a crossfade (5 seconds unless you change it), and starts when you press M: the app is silent at launch. It pauses while the window is hidden; a Settings switch turns that off. Settings also has a cathedral button (a building icon, no text). It looks for a track of about 3 minutes 33 seconds in your music folder and your Music library, and offers the one it finds with a fade slider. Playing it loops that one track with the fade, which starts at the longest the track allows. "Back to My Music Folder" returns to the shuffle. A connected game controller uses the left stick, triggers and shoulder buttons.
+Many keys also have a menu item in the Flight, Music and View menus. Z, U, L, O, Tab, Shift-Tab, Shift-C, ⌫ and ⌘⌫ do not: they are keys only. Music plays from a folder you choose in Settings (Gullfire > Settings), in a random order with a crossfade (5 seconds unless you change it), and starts when you press M: the app is silent at launch. It pauses while the window is hidden; a Settings switch turns that off. Settings also has a cathedral button (a building icon, no text). It looks for a track of about 3 minutes 33 seconds in your music folder and your Music library, and offers the one it finds with a fade slider. Playing it loops that one track with the fade, which starts at the longest the track allows. "Back to My Music Folder" returns to the shuffle. A connected game controller flies with its left stick, shoulders, triggers and buttons (see Game controller).
 
 With no music folder or file set, M plays the demo piece, Erik Satie's *Gymnopédie No. 1*, endlessly. Settings also offers the piece endless or as a loop, or a MIDI file you choose. The sound is our own synthesized pad and reverb, with no samples and no recordings.
 
@@ -133,7 +152,64 @@ Gullfire flies in one of two modes, chosen on the start screen and saved for nex
 
 Simple has what a first flight needs: W A S D Q E to fly by hand, Space for cruise or manual, R to level off, Z to pause, U for endless flight, Shift-click, Backspace, ⌘Backspace and O to edit the flight plan on the big corner map, and the view and music keys (H, K, F, Tab, Shift-Tab, L, N, M and the comma). It stays on the Scenic route. It has no C, no Shift-C (so no River and no saved plans), no T or V, no J, no throttle (Shift and Control held do nothing), no B, P or G and no ⌘S. Those keys do nothing in Simple, and the key list (K) and the menus show only the keys that work: the menu items for the Advanced keys are greyed out. Advanced has all of it.
 
-<p align="center"><img src=".github/screenshots/2.0-start-screen-simple.png" alt="The start screen in Simple: the flight mode with Simple chosen and the list Sample route (selected), Free pilot, Endless spiral and Point-and-loop, the Scenic route on the map in the middle, and the Fly Scenic button." width="720"></p>
+<p align="center"><img src=".github/screenshots/2.2-start-screen-simple.png" alt="The start screen in Simple: the flight mode with Simple chosen and the list Sample route (selected), Free pilot, Endless spiral and Point-and-loop, the Scenic route on the map in the middle, and the Fly Scenic button." width="720"></p>
+
+### Where a flight starts
+
+Without a start spot, a flight starts as it did in 2.0. A start spot replaces that: you pick a place on the map and a heading, and every flight on that map starts there. It works in Simple and in Advanced.
+
+1. Open the start screen. It opens at launch, and ⌘O opens it during a flight.
+2. Click a place on the map in the middle. You should see, if the map accepts the place, a square with a cross in it and a dashed arrow, and under the map a line that begins HEADING: ← → TURN 15° · RETURN KEEP · ESC CANCEL, then NOW and a heading and a height such as 32 M UP. The arrow first faces the middle of the map. If the map refuses the place, the line under the map gives the reason and no spot is kept: OFF THE MAP, TOO NEAR THE EDGE (within 400 m of an edge) or ROOFS ABOVE THE CEILING. A spot you kept before stays.
+3. Press ← or → to turn the heading. You should see the arrow turn 15° for each press, and the NOW value change. While this step is on, every other key is ignored. The keys along the bottom read ← → Turn 15°, ↵ Keep heading and Esc Cancel spot.
+4. Press Return to keep the spot. You should see the arrow turn solid, and a line such as START: HEADING 090° · 32 M UP · THEN TO SCENIC · X CLEARS IT. Esc cancels the new pick instead, and a spot you kept before stays.
+5. Press Return again, or click Fly. You should see the flight start at the spot, with the aircraft's nose along the heading you chose.
+
+<p align="center"><img src=".github/screenshots/2.2-start-screen-step.png" alt="The heading step on the start screen, Chicago in Advanced: the spot is a square with a cross and a dashed arrow pointing east. The line under the map reads HEADING: ← → TURN 15° · RETURN KEEP · ESC CANCEL · NOW 090° · 32 M UP, and the keys along the bottom are ← → Turn 15°, ↵ Keep heading and Esc Cancel spot." width="720"></p>
+
+<p align="center"><img src=".github/screenshots/2.2-start-screen-spot.png" alt="The start screen with a start spot kept on the Chicago map: the square with a cross west of the Loop and a solid arrow pointing east. The line under the map reads START: HEADING 090° · 32 M UP · THEN TO SCENIC · X CLEARS IT, and the keys along the bottom end with X Clear start." width="720"></p>
+
+**What each flight does from the spot.** The end of the line under the map says which.
+
+- A route (Scenic or River): the aircraft flies a planned leg over the roofs from the spot onto the route, and the route takes over. The line reads THEN TO and the route's name.
+- A saved plan: the aircraft flies the plan from the spot, and its first leg leaves along the heading. The line reads THEN TO THE PLAN.
+- Endless flight: the aircraft flies a planned leg to the first loop. The line reads THEN TO AN ENDLESS LOOP.
+- Free pilot, or a route with Pilot set to Manual: you fly by hand from the spot, facing the heading. The line reads BY HAND FROM HERE.
+- Point-and-loop: the full map opens, paused, with the aircraft at the spot. The line reads PAUSED HERE FOR YOUR POINTS.
+
+**Height.** The aircraft starts just above the roofs: the tallest roof within 250 m of the spot, plus 15 m, and never below 15 m. The number in the line (32 M UP) is that height.
+
+**The wait.** While the first leg is planned, the aircraft waits at the spot and a notice counts the seconds, for example START: PLANNING THE WAY TO SCENIC · 7 S. For endless flight it can first read START: READING THE STREETS. The wait lasts 10 seconds at most, reading the streets included. At a Cook County spot in a Debug build we measured 0.1 s to Scenic and 1.1 s to River. If planning is not done in 10 seconds, the aircraft leaves the spot in cruise:
+
+- a route joins that route as 2.0 did, climbing above the roofs first if it needs to, with START: NOT PLANNED IN TIME — JOINING and the route's name;
+- a saved plan joins the nearest route, with START: PLAN NOT READY IN TIME — JOINING and the route's name;
+- endless flight starts as U starts it, with START: LOOP NOT READY IN TIME — STARTING ENDLESS;
+- endless flight whose streets are still being read joins the nearest route first, and the endless loop starts once the streets are read, unless you have chosen something else by then. The notice is START: STREETS NOT READ IN TIME — ENDLESS STARTS ONCE THEY ARE.
+
+Choosing something else during the wait (C, a route, a plan or U) ends it at once. A far spot keeps flying the planned way to the route however long that takes, and where no way can be built the aircraft circles at the spot (see What it doesn't do yet).
+
+**Keeping and clearing.** The spot and its heading are kept for each map, in the app's preferences, across launches. Press X on the start screen to clear the kept spot; X does nothing with no spot kept, and the keys along the bottom show X Clear start only while a spot is kept. If a map refuses a kept spot when it opens, for example after you rebuild the map, the spot is dropped and the line under the map begins START SPOT CLEARED: and the reason. K on the start screen lists these keys under START SPOT. With no spot, every flight starts as in 2.0, and the line under the map reads CLICK THE MAP TO CHOOSE WHERE EVERY FLIGHT STARTS.
+
+### Own landmarks
+
+You can add your own named places to a map. They are labelled in the 3D view and on the corner maps. It works in Simple and in Advanced, and it never uses the network.
+
+<p align="center"><img src=".github/screenshots/2.2-start-screen-landmarks.png" alt="The start screen in Advanced on the Chicago map with own landmarks shown: the Landmarks switch in the labels column is on, and the map carries the names HOME, LUNCH SPOT and DENTIST, each beside a small ring, among the map's own names such as WILLIS TOWER and 875 N MICHIGAN. The left list shows two saved plans, Loop round the Loop and Over the river, and the Scenic route is drawn on the map." width="720"></p>
+
+1. Open the start screen and choose the map in the map field.
+2. Press L. You should see a LANDMARKS panel replace the line under the map, with help lines. L does nothing while the heading step of a start spot is on. While the panel is open, every key goes to it.
+3. Click the map to add a landmark there. You should see a NAME line, filled in as "Landmark 1" (the lowest number no landmark on that map has). Type a name, then press Return. Click the map again before Return to move the point. A click off the map is refused.
+4. Or press A to type or paste (⌘V) coordinates or a map link. You should see a WHERE line and, before you press Return, how it read: for example `40.75270, -73.97720 · Map centre`, or the reason it was refused. Return takes the point on to its name.
+5. ↑ and ↓ choose a landmark. R renames the selected one. ⌫ asks DELETE "NAME"?, and Return deletes it. Esc goes back one step, and L or Esc in the list closes it.
+
+A name is trimmed, at most 60 characters, and never empty. Two landmarks may have the same name.
+
+**What the input accepts.** Decimal degrees, degrees and minutes, and degrees, minutes and seconds, with signs or N, S, E and W. A period is the decimal point. A bare pair is read as latitude, then longitude. It is swapped when the first number cannot be a latitude, or when the first reading is off the map and the swapped one is on it, and the preview says so. Links are read for Apple Maps, Google Maps, OpenStreetMap, Bing and `geo:`. A link's pin wins over its view centre. A link with only a view centre is taken as "Map centre". A short link, or a link with only a search, an address or a place name, is refused, because reading it would need a lookup, and Gullfire does not fetch anything. Google directions links are refused. A point outside the map is refused.
+
+**Maps with no real position.** A map converted from 3D models or a game has none. There, typed coordinates and links are refused, and clicking the map still adds a landmark.
+
+**Where they show.** Under the Landmarks switch (see The map and names). In the 3D view a landmark's label hangs 50 m over the ground, whatever is there, and looks like the map's own landmark names. Own landmarks share the cap on landmark labels with the map's own. On the corner and full maps they are drawn as names in the views where place names show. The start screen's map draws them when its Landmarks switch is on or the panel is open. Names on the exclusion list in `Resources/Recipes/recipes.json` do not apply to your own.
+
+**Where they are kept.** One file per map, `~/Library/Application Support/Gullfire/Landmarks/<map's file name>.json`, written when you add, rename or delete. A landmark keeps its east and north in metres, and latitude and longitude where the map has a real position. If you rebuild a map with another origin, your landmarks keep their metres. A file the app cannot read is left as it is, and its landmarks are not listed.
 
 ### Planning a flight
 
@@ -178,6 +254,39 @@ In cruise, T and V raise and lower the autopilot's flight height in 10 m steps, 
 When you fly by hand, T and V set a target altitude 10 m above or below the aircraft, or above or below the last target. The aircraft climbs or descends to it. Touching the pitch keys or the mouse drops the target. The HUD shows it as TGT nnnn FT.
 
 J turns mouse flight on and off. Moving the mouse right banks right, and moving it forward, away from you, puts the nose down. The scroll wheel changes throttle. The stick eases back to centre slowly when the mouse stops. Turning mouse flight on switches to manual flight by itself, so Space is not needed first. The pointer is hidden and held while it is on. Esc always gives it back, and so does switching to another window or app. The HUD says MOUSE ON / ESC TO RELEASE, or a small notice does when the HUD is off. Settings (View tab) has Mouse flight sensitivity and Invert pitch.
+
+### Game controller
+
+A DualSense (PS5) controller flies the aircraft, on USB or Bluetooth. We tested it on a real DualSense. The controller does the same things as the keys, through the same code, so Simple mode's limits apply. A button whose key a mode does not have does nothing.
+
+| Control | Action | Key | Mode |
+|---|---|---|---|
+| Left stick | Pitch and roll. Forward is nose down, as W is | W S A D | Both |
+| L1 / R1 | Rudder left / right | Q / E | Both |
+| L2 / R2 | Throttle down / up, as fast as Control and Shift | Control / Shift | Advanced |
+| Cross | Cruise or manual | Space | Both |
+| Circle | Level off | R | Both |
+| Square | Next route | C | Advanced |
+| Triangle | Endless flight on or off | U | Both |
+| D-pad up / down | Height up / down | T / V | Advanced |
+| D-pad left | Corner map step | Tab | Both |
+| D-pad right | The label panel | L | Both |
+| Options | Pause | Z | Both |
+| Create | Show or hide the key list | K | Both |
+| Touchpad click | Cycle the readout | H | Both |
+
+<p align="center"><img src=".github/screenshots/2.2-keys-dualsense.png" alt="The key list as it reads with a DualSense connected, green on black: rows such as SPACE CRUISE / MANUAL [CROSS], Z PAUSE [OPTIONS], C NEXT ROUTE [SQUARE], H HUD [TOUCHPAD] and K KEYS [CREATE], with the controller's name in brackets after the row. W S PITCH and A D ROLL both read [L STICK], and the rows that are for manual flight only say so." width="360"></p>
+
+- **Dead zone.** A stick value under 0.15 on an axis counts as zero.
+- **Invert pitch** (Settings, under Mouse flight) flips the stick as well as the mouse. There is no separate setting.
+- **The light bar** takes the palette's line colour when the controller is chosen, and follows B.
+- **The key list** (K) puts the controller's name for a key in brackets after the row, for example `SPACE  CRUISE / MANUAL  [CROSS]`. The names are words, not symbols. With no DualSense connected the rows are as before.
+- **The PS button** is left to macOS. Create does not take a screenshot: the flight turns off the system's gestures for the buttons it reads.
+- **When it is ignored.** While another window or app is in front, and while the start screen, the route picker or the save panel is open. A button held through that does nothing when it ends, and neither does one held when the controller connects.
+- **The L panel.** With it open, the buttons do what its keys do: D-pad left moves down, D-pad up and down move (Advanced), Cross turns the selected switch on or off, and D-pad right closes it.
+- **Which controller.** The current one if it is a DualSense, else any connected DualSense, else the current one, else the first extended gamepad. It is chosen again when one connects or goes.
+- **Other controllers.** Other extended gamepads use the same positions (A, B, X and Y as Cross, Circle, Square and Triangle), with no touchpad and no names in the key list. We have not tried any, so we do not know that they work.
+- **Not used.** Haptics and adaptive triggers. The start screen is for the keyboard and the mouse.
 
 ### Endless flight
 
@@ -251,7 +360,7 @@ Overhead, the lattice crowds into rings, and on the biggest maps the lowest ring
 
 **Gullfire > About Gullfire** opens the About window. It shows the version and the build number, and the map credit once a city is loaded. It follows the light or dark appearance of your Mac.
 
-<p align="center"><img src=".github/screenshots/2.0-about-light.png" alt="The About window in light appearance: the publisher mark, the Gullfire icon, Version 2.0.0 (10), the tagline, the shelf line, the OpenStreetMap and Overture credit, the N©! line and the public-domain line." width="300"> <img src=".github/screenshots/2.0-about-dark.png" alt="The About window in dark appearance, with the same lines." width="300"></p>
+<p align="center"><img src=".github/screenshots/2.2-about-light.png" alt="The About window in light appearance: the publisher mark, the Gullfire icon, Version 2.2.0 (12), the tagline, the shelf line, the map-data credit (OpenStreetMap, Overture and other sources), the N©! line and the public-domain line." width="300"> <img src=".github/screenshots/2.2-about-dark.png" alt="The About window in dark appearance, with the same lines." width="300"></p>
 
 ### Getting a city
 
@@ -342,6 +451,16 @@ The builder's exit codes: 0 built and accepted, 1 a step failed or the result wa
 
 **What it checks before it keeps a build.** The map has between 19,970 and 20,372 buildings (the reference build has 20,171). All 42 landmark names are there. The Scenic and River routes are built, and River stays at least 600 m inside the map's edge. A build that fails any of these stays where it was made, and nothing is moved into place.
 
+**Tower shapes.** Eight towers are not single boxes. Each is built from stacked parts, with the tiers, setbacks and tops it had in 1976: the Empire State Building (11 parts, with its 1976 mast and antenna, 448.7 m to the tip), then the Chrysler Building (109 parts, a 319 m needle), the Woolworth Building (14, 241.4 m), the Bank of Manhattan at 40 Wall Street (31, 282.5 m), the RCA Building (14, 260 m), the Municipal Building (21, 182.8 m), the General Electric Building (7, 195 m) and the Chanin Building (29, 205 m). That is 236 parts in `Tools/recipes/nyc1976/geometry/parts.geojson`, from OpenStreetMap (© OpenStreetMap contributors, ODbL 1.0). Each tower's footprint stays as its parent, and its label sits at the top of its parts.
+
+<p align="center"><img src=".github/screenshots/2.2-nyc1976-empire-state.png" alt="A flight over midtown Manhattan on the NYC 1976 map, looking north-east at about 200 m: the Empire State Building stands at the centre with its stepped tiers, its mast and its antenna rising into the sky, and the Chrysler Building's crown and needle stand to its right. Landmark names such as Empire State Building, Chrysler Building, J.P. Stevens Company Tower, Lefcourt Colonial Building and Secretariat Building are in boxes, and the readout strip shows ALT 0656 FT and HDG 045°." width="720"></p>
+
+- The Empire State's mast and antenna are not today's. The mast is 381 m and the antenna 448.7 m, from published figures, and both are marked as estimates in the file.
+- Woolworth's top is raised to its 1976 height, 241.4 m (estimate). Chanin's top part may be a later rooftop structure. It is marked as an estimate and kept.
+- Round, domed and pyramid roofs wider than 150 m² are cut into three nested steps, which is an estimate. Chrysler has 15 such roofs.
+- The tier heights are mapper values from OpenStreetMap. We found no survey behind them.
+- The build counts buildings, not the solids they are drawn with, when it checks the total. A map with these parts has 20,171 buildings and 20,399 solids.
+
 **Limits.**
 
 - Present-day footprints can carry an earlier recorded year, so some later buildings may remain.
@@ -357,7 +476,7 @@ The builder's exit codes: 0 built and accepted, 1 a step failed or the result wa
 - No rail lines are drawn.
 - Buildings cover Manhattan only. The land across the rivers is drawn dark, with no roads on it, and the bridges are kept to the far shore.
 
-**Sources.** The buildings come from NYC Open Data's Building Footprints and Historical Building Footprints. The roads and the water come from Overture. The five World Trade Center outlines come from OpenHistoricalMap. See Credits and thanks. The files the recipe is made of are described in [Tools/recipes/nyc1976/README.md](Tools/recipes/nyc1976/README.md).
+**Sources.** The buildings come from NYC Open Data's Building Footprints and Historical Building Footprints. The roads and the water come from Overture. The five World Trade Center outlines come from OpenHistoricalMap. The tower parts come from OpenStreetMap. See Credits and thanks. The files the recipe is made of are described in [Tools/recipes/nyc1976/README.md](Tools/recipes/nyc1976/README.md).
 
 ### Maps from your own data
 
@@ -450,6 +569,8 @@ xcodebuild -project Gullfire.xcodeproj -scheme Gullfire -configuration Release -
 
 The app is then at `DerivedData/Build/Products/Release/Gullfire.app`. Open it with Finder, or run `open DerivedData/Build/Products/Release/Gullfire.app` from the project folder.
 
+GullfireKit, the framework that holds the flight code, is compiled with `-O` in Debug as well as Release. Without it, planning a start leg took 6 to 65 seconds in a Debug build. Stepping through GullfireKit in the debugger shows optimised code.
+
 No prebuilt binaries are published.
 
 ## Versioning
@@ -470,13 +591,21 @@ Gullfire collects and sends nothing. See [PRIVACY.md](PRIVACY.md).
 
 ## How to help
 
-If you have a game controller, telling us whether it works would help more than anything else. Please open an issue with the controller's name and what happened. We don't take pull requests, so an issue is the way in. We'd rather know.
+The DualSense is the one controller we have tested. If you have another game controller, telling us whether it works would help more than anything else. Please open an issue with the controller's name and what happened. Help ▸ Report an Issue… in the app opens a new issue on GitHub with the app and macOS versions filled in; you edit it and send it yourself, and the app sends nothing. We don't take pull requests, so an issue is the way in. We'd rather know.
 
 If a flight does something odd, an issue with the city, the route and what you saw is the most useful report.
 
+Giving money is optional and unlocks nothing. If you'd like to anyway, we take Bitcoin:
+
+```text
+bc1q78hrpa7f22m9csvgjglj3c0wsrn3uaaa4ms29f
+```
+
+Please check the address before you send. A Bitcoin payment can't be reversed, and we can't refund one. The same address is under **Support** on the [Big Shame Software profile](https://github.com/Big-Shame-Software).
+
 ## Credits and thanks
 
-- Map data comes from OpenStreetMap and Overture Maps: © OpenStreetMap contributors, Overture Maps Foundation. The data is under the Open Database Licence (ODbL) 1.0, through OpenStreetMap, Microsoft ML Buildings and TomTom as Overture supplies them. Building heights include USGS Lidar data; the [USGS 3D Elevation Program page](https://www.usgs.gov/3d-elevation-program) says its products are free of charge and without use restrictions, and does not call the data public domain. A map you build is a copy of that data, so anyone who shares it must keep this credit and the ODbL terms. The map data is not in this repository, and this repository does not license it. The exceptions are the NYC 1976 recipe's files in `Tools/recipes/nyc1976/`, which keep their sources' terms (next bullet): the land mask, `land_mask.geojson`, is offered under the ODbL 1.0; the building list's centroids and areas come from NYC Open Data; and the seven outlines in `geometry/` come from OpenHistoricalMap (CC0 1.0) or are hand-made estimates. Everything else here stays under the Unlicense. The build writes the credit line into the city package, and the About window shows it.
+- Map data comes from OpenStreetMap and Overture Maps: © OpenStreetMap contributors, Overture Maps Foundation. The data is under the Open Database Licence (ODbL) 1.0, through OpenStreetMap, Microsoft ML Buildings and TomTom as Overture supplies them. Building heights include USGS Lidar data; the [USGS 3D Elevation Program page](https://www.usgs.gov/3d-elevation-program) says its products are free of charge and without use restrictions, and does not call the data public domain. A map you build is a copy of that data, so anyone who shares it must keep this credit and the ODbL terms. The map data is not in this repository, and this repository does not license it. The exceptions are the NYC 1976 recipe's files in `Tools/recipes/nyc1976/`, which keep their sources' terms (next bullet): the land mask, `land_mask.geojson`, and the stacked parts of eight towers, `geometry/parts.geojson` (made from OpenStreetMap), are offered under the ODbL 1.0; the building list's centroids and areas come from NYC Open Data; and the seven outlines in `geometry/` come from OpenHistoricalMap (CC0 1.0) or are hand-made estimates. Everything else here stays under the Unlicense. The build writes the credit line into the city package, and the About window shows it.
 - The NYC 1976 map adds more sources. Buildings: NYC Open Data · Office of Technology and Innovation (OTI) · Building Footprints and Historical Building Footprints, under the [NYC Open Data Terms of Use](https://data.cityofnewyork.us/stories/s/Terms-of-Use/k9k7-3cje), provided without warranty. Roads and water: © OpenStreetMap contributors, Overture Maps Foundation, with the roads also from TomTom, under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) ([Overture's attribution page](https://docs.overturemaps.org/attribution/)). The five World Trade Center outlines: "Map data courtesy of OpenHistoricalMap, in the public domain unless otherwise noted". Those five are CC0 1.0 ([OpenHistoricalMap copyright](https://www.openhistoricalmap.org/copyright)). `Tools/recipes/nyc1976/land_mask.geojson` is made from Overture water (ODbL 1.0) and the City's footprints. The centroids and areas in the building list (`roster.tsv`) come from NYC Open Data. The per-building corrections cite their own sources in `corrections.json`.
 - Inspired by the wireframe navigation-computer sequence in *Escape from New York* (1981).
 - This app was written mostly with Claude, with some consulting from ChatGPT and occasional help from Gemini or an on-device Qwen model. No Grok was used.

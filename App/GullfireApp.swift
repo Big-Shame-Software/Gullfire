@@ -1,3 +1,4 @@
+import BSSFeedback
 import GullfireKit
 import SwiftUI
 
@@ -115,6 +116,8 @@ struct GullfireApp: App {
                 }
                 Button("Toggle Resolution") { model.toggleResolutionFromMenu() }
             }
+            // Help ▸ Report an Issue… opens a new issue on the public repository, with the versions filled in (Gadgets BSSFeedback).
+            FeedbackCommands(repository: "Big-Shame-Software/Gullfire")
         }
     }
 }

@@ -24,7 +24,7 @@ public struct LabelSet: Sendable {
     /// True when the package has a `labels.json` (streets and areas exist only then).
     public let hasLabelFile: Bool
     /// Identifies this set, so a frame knows when the map's names changed.
-    public let id = UUID()
+    public private(set) var id = UUID()
 
     /// Streets by 1 km cell; values are indices into `streets`.
     private var streetCells: [CellKey: [Int]]
@@ -100,6 +100,14 @@ public struct LabelSet: Sendable {
             }
         }
     }
+
+    /// Adds landmarks after the package's own (P1b, D-0111: own landmarks; `addingOwn`).
+    mutating func appendLandmarks(_ items: [Item]) {
+        landmarks.append(contentsOf: items)
+    }
+
+    /// A new id, for a set whose names changed.
+    mutating func renew() { id = UUID() }
 
     /// Whether the set has any name of the kind (for the "no street names" notice).
     public func hasNames(for kind: LabelKind) -> Bool {
